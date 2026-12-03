@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ustc-paper-hub"
+version = "0.6.0"
+description = "Local academic paper search, OA/USTC Shibboleth download manager, Desktop Web UI, and AI MCP/REST bridge."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.32.0",
+    "httpx>=0.27.0",
+    "pydantic>=2.9.0",
+    "mcp>=1.2.0",
+    "pypdf>=5.0.0",
+    "typer>=0.12.0",
+    "rich>=13.9.0",
+]
+
+[project.optional-dependencies]
+desktop = [
+    "pywebview>=5.3.0",
+    "pyinstaller>=6.10.0",
+]
+bridge = [
+    "playwright>=1.48.0",
+]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+]
+
+[project.scripts]
+ustc-paper = "ustc_paper_hub.cli:app"
+ustc-paper-desktop = "ustc_paper_hub.desktop:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ustc_paper_hub = ["static/*.html"]
