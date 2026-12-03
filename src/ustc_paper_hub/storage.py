@@ -1,5 +1,5 @@
 """SQLite + FTS5 local storage for papers and download audit logs."""
-
+from contextlib import contextmanager
 from __future__ import annotations
 
 import json
