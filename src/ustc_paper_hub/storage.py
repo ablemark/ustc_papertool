@@ -4,12 +4,21 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import json
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
 from .models import LibraryStats, Paper
+
+
+def sanitize_fts_query(raw: str) -> str:
+    """Convert arbitrary user input (including DOIs, hyphens, C++) into a safe FTS5 MATCH string."""
+    tokens = re.findall(r"[A-Za-z0-9\u4e00-\u9fff]+", raw)
+    if not tokens:
+        return ""
+    return " ".join(f'"{t}"' for t in tokens)
 
 
 class LibraryStorage:
@@ -161,16 +170,35 @@ class LibraryStorage:
             return [self._row_to_paper(r) for r in rows]
 
     def search_local(self, query: str, limit: int = 10) -> list[Paper]:
+        safe_q = sanitize_fts_query(query)
         with self._connect() as conn:
+            if safe_q:
+                try:
+                    rows = conn.execute(
+                        """
+                        SELECT p.* FROM papers p
+                        JOIN papers_fts f ON p.paper_id = f.paper_id
+                        WHERE papers_fts MATCH ?
+                        ORDER BY bm25(papers_fts)
+                        LIMIT ?
+                        """,
+                        (safe_q, limit),
+                    ).fetchall()
+                    if rows:
+                        return [self._row_to_paper(r) for r in rows]
+                except sqlite3.OperationalError:
+                    pass
+
+            # Safe LIKE fallback for substrings / DOIs / CJK partial matches
+            like = f"%{query.strip()}%"
             rows = conn.execute(
                 """
-                SELECT p.* FROM papers p
-                JOIN papers_fts f ON p.paper_id = f.paper_id
-                WHERE papers_fts MATCH ?
-                ORDER BY bm25(papers_fts)
+                SELECT * FROM papers
+                WHERE title LIKE ? OR COALESCE(abstract, '') LIKE ? OR COALESCE(doi, '') LIKE ?
+                ORDER BY updated_at DESC
                 LIMIT ?
                 """,
-                (query, limit),
+                (like, like, like, limit),
             ).fetchall()
             return [self._row_to_paper(r) for r in rows]
 

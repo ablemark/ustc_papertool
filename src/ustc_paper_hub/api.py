@@ -6,6 +6,7 @@ import sys
 import threading
 from pathlib import Path
 from typing import Optional
+from urllib.parse import unquote
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse
@@ -75,7 +76,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     app = FastAPI(
         title="USTC Paper Hub Local API",
-        version="0.6.0",
+        version="1.0.0",
         description="Local-only paper search, OA/USTC Shibboleth download, Web UI, and AI tool API.",
     )
 
@@ -154,7 +155,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     @app.get("/api/papers/{paper_id:path}/bibtex", dependencies=[Depends(verify_token)])
     def get_bibtex(paper_id: str) -> dict[str, str]:
-        paper = storage.get_paper(paper_id)
+        paper = storage.get_paper(unquote(paper_id))
         if not paper:
             raise HTTPException(status_code=404, detail="Paper not found")
         return {"paper_id": paper.paper_id, "bibtex": paper_to_bibtex(paper)}
@@ -165,7 +166,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         start_page: int = Query(default=1, ge=1),
         end_page: int = Query(default=3, ge=1),
     ) -> dict[str, str]:
-        paper = storage.get_paper(paper_id)
+        paper = storage.get_paper(unquote(paper_id))
         if not paper or not paper.local_md_path or not Path(paper.local_md_path).exists():
             raise HTTPException(status_code=404, detail="Parsed markdown not available")
         content = read_markdown_pages(Path(paper.local_md_path), start_page=start_page, end_page=end_page)

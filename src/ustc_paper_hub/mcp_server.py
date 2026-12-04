@@ -14,7 +14,7 @@ from .parser import paper_to_bibtex, read_markdown_pages
 from .search import AggregatedSearcher
 from .storage import LibraryStorage
 
-settings = Settings()
+settings = Settings().load_persisted()
 settings.ensure_dirs()
 storage = LibraryStorage(settings.db_path)
 searcher = AggregatedSearcher(mailto=settings.unpaywall_email)

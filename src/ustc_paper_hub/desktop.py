@@ -12,12 +12,24 @@ from pathlib import Path
 
 import uvicorn
 
-from .api import create_app
-from .config import Settings
+from ustc_paper_hub.api import create_app
+from ustc_paper_hub.config import Settings
+
+
+def _ensure_safe_stdio(log_dir: Path) -> None:
+    """In PyInstaller windowed (.exe, console=False) mode, sys.stdout/stderr may be None."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_file = (log_dir / "app.log").open("a", encoding="utf-8", buffering=1)
+    if sys.stdout is None:
+        sys.stdout = log_file
+    if sys.stderr is None:
+        sys.stderr = log_file
 
 
 def configure_bundled_browsers() -> None:
-    """Point Playwright to bundled Chromium folder when running from installed/portable package."""
+    """Point Playwright to bundled Chromium folder if present next to the executable."""
     if os.getenv("PLAYWRIGHT_BROWSERS_PATH"):
         return
     candidates = [
@@ -38,9 +50,21 @@ def find_available_port(host: str, preferred_port: int) -> int:
     return preferred_port
 
 
+def wait_for_server(host: str, port: int, timeout_sec: float = 10.0) -> bool:
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=0.25):
+                return True
+        except OSError:
+            time.sleep(0.15)
+    return False
+
+
 def _run_server(host: str, port: int, settings: Settings) -> None:
     app = create_app(settings)
-    uvicorn.run(app, host=host, port=port, log_level="warning")
+    # log_config=None avoids uvicorn calling sys.stderr.isatty() in console=False Windows .exe
+    uvicorn.run(app, host=host, port=port, log_config=None)
 
 
 def main() -> None:
@@ -48,19 +72,21 @@ def main() -> None:
 
     # Support invoking MCP mode via `USTC-Paper-Hub.exe --mcp`
     if "--mcp" in sys.argv:
-        from .mcp_server import run_mcp_stdio
+        from ustc_paper_hub.mcp_server import run_mcp_stdio
 
         run_mcp_stdio()
         return
 
+    settings = Settings().load_persisted()
+    _ensure_safe_stdio(settings.data_dir)
+
     # Support invoking USTC Shibboleth login via `USTC-Paper-Hub.exe --auth-login`
     if "--auth-login" in sys.argv:
-        from .downloader import USTCBridgeDownloader
+        from ustc_paper_hub.downloader import USTCBridgeDownloader
 
-        USTCBridgeDownloader(Settings()).interactive_login()
+        USTCBridgeDownloader(settings).interactive_login()
         return
 
-    settings = Settings()
     port = find_available_port(settings.api_host, settings.api_port)
     settings.api_port = port
     url = f"http://{settings.api_host}:{port}/"
@@ -71,16 +97,14 @@ def main() -> None:
         daemon=True,
     )
     server_thread.start()
-    time.sleep(0.8)
+    wait_for_server(settings.api_host, port, timeout_sec=10.0)
 
     try:
         import webview  # type: ignore[import-not-found]
 
         webview.create_window("USTC Paper Hub", url, width=1280, height=820, min_size=(960, 640))
         webview.start()
-    except ImportError:
-        print(f"USTC Paper Hub 已在本地启动：{url}")
-        print("关闭此窗口即可退出服务。")
+    except Exception:
         webbrowser.open(url)
         try:
             while server_thread.is_alive():

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import random
 import re
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import httpx
 
@@ -30,6 +31,13 @@ def build_safe_filename(paper: Paper) -> str:
     return re.sub(r"[^A-Za-z0-9_\u4e00-\u9fff-]+", "_", raw)[:100] + ".pdf"
 
 
+def preferred_browser_channels() -> tuple[Optional[str], ...]:
+    """On Windows, prefer built-in Edge first so the installer needs no 240MB bundled Chromium."""
+    if os.name == "nt":
+        return ("msedge", "chrome", None)
+    return (None, "chrome", "msedge")
+
+
 class UnpaywallResolver:
     def __init__(self, email: str):
         self.email = email
@@ -50,33 +58,68 @@ class USTCBridgeDownloader:
     """
     Local-only Playwright persistent browser bridge.
     Reuses the user's own USTC Unified Identity (https://idp.ustc.edu.cn/) session stored locally,
-    with dedicated adapters for IEEE, ACM, Nature, Elsevier, CNKI, and generic publishers.
+    preferring Windows built-in Microsoft Edge with dedicated publisher adapters.
     """
 
     def __init__(self, settings: Settings):
         self.settings = settings
+
+    def _launch_sync_context(self, playwright_obj: Any):
+        last_err: Optional[Exception] = None
+        for channel in preferred_browser_channels():
+            kwargs: dict[str, Any] = {
+                "user_data_dir": str(self.settings.browser_profile_dir),
+                "headless": False,
+            }
+            if channel:
+                kwargs["channel"] = channel
+            try:
+                return playwright_obj.chromium.launch_persistent_context(**kwargs)
+            except Exception as exc:
+                last_err = exc
+        raise RuntimeError(f"无法启动本地浏览器（Edge/Chrome/Chromium）：{last_err}")
+
+    async def _launch_async_context(self, playwright_obj: Any):
+        last_err: Optional[Exception] = None
+        for channel in preferred_browser_channels():
+            kwargs: dict[str, Any] = {
+                "user_data_dir": str(self.settings.browser_profile_dir),
+                "headless": False,
+                "accept_downloads": True,
+            }
+            if channel:
+                kwargs["channel"] = channel
+            try:
+                return await playwright_obj.chromium.launch_persistent_context(**kwargs)
+            except Exception as exc:
+                last_err = exc
+        raise RuntimeError(f"无法启动本地浏览器（Edge/Chrome/Chromium）：{last_err}")
 
     def interactive_login(self) -> None:
         try:
             from playwright.sync_api import sync_playwright
         except ImportError as exc:
             raise RuntimeError(
-                "未安装 playwright，请运行: pip install -e '.[bridge]' && playwright install chromium"
+                "未安装 playwright，请运行: pip install -e '.[bridge]'"
             ) from exc
 
         self.settings.ensure_dirs()
         with sync_playwright() as p:
-            context = p.chromium.launch_persistent_context(
-                user_data_dir=str(self.settings.browser_profile_dir),
-                headless=False,
-            )
-            page = context.new_page()
+            context = self._launch_sync_context(p)
+            page = context.pages[0] if context.pages else context.new_page()
             page.goto(self.settings.ustc_idp_portal_url, wait_until="domcontentloaded")
             print("请在弹出的浏览器中完成本人中科大统一身份认证，确认可正常访问目标数据库后关闭窗口。")
-            page.wait_for_event("close", timeout=0)
-            context.close()
+            try:
+                page.wait_for_event("close", timeout=0)
+            except Exception:
+                pass
+            finally:
+                try:
+                    context.close()
+                except Exception:
+                    pass
 
-    async def _wait_if_manual_needed(self, page, timeout_sec: int = 90) -> None:
+    async def _wait_if_manual_needed(self, page: Any, timeout_sec: int = 90) -> None:
         snippet = ""
         try:
             snippet = (await page.inner_text("body"))[:800]
@@ -103,20 +146,15 @@ class USTCBridgeDownloader:
 
         self.settings.ensure_dirs()
         async with async_playwright() as p:
-            context = await p.chromium.launch_persistent_context(
-                user_data_dir=str(self.settings.browser_profile_dir),
-                headless=False,
-                accept_downloads=True,
-            )
+            context = await self._launch_async_context(p)
             try:
-                page = await context.new_page()
+                page = context.pages[0] if context.pages else await context.new_page()
                 target_url = doi if doi.startswith("http") else f"https://doi.org/{doi}"
                 await page.goto(target_url, wait_until="domcontentloaded", timeout=35000)
                 await self._wait_if_manual_needed(page)
 
                 adapter = resolve_adapter(page.url)
 
-                # Step 1: Try authenticated direct PDF URL transform (fast path for IEEE / ACM / Nature)
                 direct_url = adapter.derive_pdf_url(page.url)
                 if direct_url:
                     api_resp = await context.request.get(direct_url, timeout=30000)
@@ -128,7 +166,6 @@ class USTCBridgeDownloader:
                             target_path.write_bytes(body)
                             return target_path.stat().st_size > 1024
 
-                # Step 2: Fall back to publisher-specific PDF button selectors
                 for selector in adapter.pdf_selectors:
                     locator = page.locator(selector).first
                     if await locator.count() > 0:
@@ -145,7 +182,10 @@ class USTCBridgeDownloader:
             except Exception:
                 return False
             finally:
-                await context.close()
+                try:
+                    await context.close()
+                except Exception:
+                    pass
 
 
 class DownloadManager:
@@ -171,7 +211,6 @@ class DownloadManager:
         self.settings.ensure_dirs()
         results: list[DownloadItemResult] = []
 
-        # Human-in-the-loop guardrail for AI/batch requests
         if len(req.paper_ids) > self.settings.batch_confirm_threshold and not req.confirm_batch:
             for pid in req.paper_ids:
                 results.append(
@@ -192,7 +231,7 @@ class DownloadManager:
 
         async with self._serial_lock:
             async with httpx.AsyncClient(
-                headers={"User-Agent": "ustc-paper-hub/0.4.0 (local-academic-assistant)"},
+                headers={"User-Agent": "ustc-paper-hub/1.0.0 (local-academic-assistant)"},
                 follow_redirects=True,
             ) as client:
                 for idx, pid in enumerate(req.paper_ids):
@@ -252,7 +291,7 @@ class DownloadManager:
                             DownloadItemResult(
                                 paper_id=paper.paper_id,
                                 status="failed",
-                                message="未找到可用 OA 全文；如需走校内 CARSI 权限，请先完成 auth-login 并开启 allow_ustc_bridge。",
+                                message="未找到可用 OA 全文；如需走校内 CARSI 权限，请先完成校内登录并勾选「允许校内 CARSI 桥接」。",
                             )
                         )
                         continue

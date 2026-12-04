@@ -187,3 +187,25 @@ class TestWindowsBatchSafety(unittest.TestCase):
             raw.decode("ascii")  # Must be strict ASCII so GBK cmd.exe never corrupts lines
             self.assertIn(b"\r\n", raw, f"{bf.name} must use CRLF")
             self.assertNotIn(b"\n", raw.replace(b"\r\n", b""), f"{bf.name} has bare LF")
+
+
+class TestAuditRegressions(unittest.TestCase):
+    def test_fts5_handles_special_chars_and_dois(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            storage = LibraryStorage(Path(tmp) / "fts.db")
+            p = Paper(
+                paper_id="doi:10.1109/iccv-2023.001",
+                doi="10.1109/iccv-2023.001",
+                title="C++ & Diffusion-Transformer Systems",
+                abstract="Benchmarking 10.1109/iccv-2023.001 on edge devices.",
+            )
+            storage.upsert_paper(p)
+            # None of these should raise sqlite3.OperationalError
+            self.assertEqual(len(storage.search_local("10.1109/iccv-2023.001")), 1)
+            self.assertEqual(len(storage.search_local("Diffusion-Transformer")), 1)
+            self.assertEqual(len(storage.search_local("C++")), 1)
+
+    def test_desktop_entry_has_no_relative_imports(self) -> None:
+        desktop_src = (Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "desktop.py").read_text(encoding="utf-8")
+        self.assertNotIn("from .", desktop_src)
+        self.assertIn("log_config=None", desktop_src)
