@@ -234,6 +234,7 @@
       <span>库内 <strong id="stat-total">-</strong></span>
       <span>已下 <strong id="stat-pdfs">-</strong></span>
       <span>今日额度 <strong id="stat-quota">-</strong></span>
+      <button class="btn sm" id="btn-open-folder">打开下载目录</button>
       <button class="btn sm" id="btn-ustc-login">中科大校内登录</button>
       <button class="btn sm" id="btn-mcp">AI 接入 (MCP)</button>
       <button class="btn sm" id="btn-settings">设置</button>
@@ -323,6 +324,10 @@
       <div class="field">
         <label>批量下载人工确认阈值（一次超过该篇数弹窗确认）</label>
         <input id="set-batch-threshold" type="number" min="1" max="20" />
+      </div>
+      <div class="field">
+        <label>PDF 下载保存目录（留空默认 ~/Documents/USTC_Paper_Hub/pdfs）</label>
+        <input id="set-pdf-dir" type="text" placeholder="例如 D:\Papers" />
       </div>
       <div class="field">
         <label>本地 API Bearer Token（选填，留空不启用）</label>
@@ -459,6 +464,7 @@
               ${p.abstract ? `<p class="paper-abstract" onclick="this.classList.toggle('expanded')" title="点击展开/收起摘要">${escapeHtml(p.abstract)}</p>` : ""}
               <div class="paper-actions">
                 <button class="btn sm primary" data-action="download" data-id="${escapeHtml(p.paper_id)}">${p.local_pdf_path ? "重新检查" : "下载 PDF"}</button>
+                <button class="btn sm" data-action="open-pdf" data-id="${escapeHtml(p.paper_id)}" ${p.local_pdf_path ? "" : "disabled"}>打开 PDF</button>
                 <button class="btn sm" data-action="preview" data-id="${escapeHtml(p.paper_id)}" ${p.local_md_path ? "" : "disabled"}>预览 Markdown</button>
                 <button class="btn sm" data-action="bibtex" data-id="${escapeHtml(p.paper_id)}">复制 BibTeX</button>
               </div>
@@ -494,7 +500,26 @@
         }
         state.selected.clear();
         renderPapers();
-        loadStatsAndSettings();
+        
+    async function openLocalPdf(paperId) {
+      try {
+        const res = await apiFetch(`/api/papers/${encodeURIComponent(paperId)}/open-pdf`, { method: "POST" });
+        showToast(`已打开：${res.path}`);
+      } catch (err) {
+        showToast(`打开失败：${err.message}`);
+      }
+    }
+
+    $("btn-open-folder").addEventListener("click", async () => {
+      try {
+        const res = await apiFetch("/api/open-folder", { method: "POST" });
+        showToast(`已打开下载目录：${res.path}`);
+      } catch (err) {
+        showToast(`打开目录失败：${err.message}`);
+      }
+    });
+
+    loadStatsAndSettings();
       } catch (err) {
         showToast(`检索失败：${err.message}`);
       } finally {
@@ -533,7 +558,26 @@
           }
         }
         renderPapers();
-        loadStatsAndSettings();
+        
+    async function openLocalPdf(paperId) {
+      try {
+        const res = await apiFetch(`/api/papers/${encodeURIComponent(paperId)}/open-pdf`, { method: "POST" });
+        showToast(`已打开：${res.path}`);
+      } catch (err) {
+        showToast(`打开失败：${err.message}`);
+      }
+    }
+
+    $("btn-open-folder").addEventListener("click", async () => {
+      try {
+        const res = await apiFetch("/api/open-folder", { method: "POST" });
+        showToast(`已打开下载目录：${res.path}`);
+      } catch (err) {
+        showToast(`打开目录失败：${err.message}`);
+      }
+    });
+
+    loadStatsAndSettings();
       } catch (err) {
         showToast(`下载请求出错：${err.message}`);
       }
@@ -601,6 +645,7 @@
       if (!btn) return;
       const { action, id } = btn.dataset;
       if (action === "download") triggerDownload([id], false);
+      if (action === "open-pdf") openLocalPdf(id);
       if (action === "preview") loadMarkdownPreview(id, 1);
       if (action === "bibtex") copyBibtex(id);
     });
@@ -642,6 +687,7 @@
       try {
         const cfg = await apiFetch("/api/settings");
         $("set-email").value = cfg.unpaywall_email || "";
+        $("set-pdf-dir").value = cfg.custom_pdf_dir || cfg.pdf_dir || "";
         $("set-daily-limit").value = cfg.daily_download_limit || 50;
         $("set-batch-threshold").value = cfg.batch_confirm_threshold || 3;
         $("set-token").value = localStorage.getItem("ustc_paper_token") || "";
@@ -661,12 +707,32 @@
             unpaywall_email: $("set-email").value.trim(),
             daily_download_limit: parseInt($("set-daily-limit").value || "50", 10),
             batch_confirm_threshold: parseInt($("set-batch-threshold").value || "3", 10),
+            custom_pdf_dir: $("set-pdf-dir").value.trim(),
             api_token: tokenVal,
           }),
         });
         $("settings-modal").style.display = "none";
         showToast("设置已保存并立即生效");
-        loadStatsAndSettings();
+        
+    async function openLocalPdf(paperId) {
+      try {
+        const res = await apiFetch(`/api/papers/${encodeURIComponent(paperId)}/open-pdf`, { method: "POST" });
+        showToast(`已打开：${res.path}`);
+      } catch (err) {
+        showToast(`打开失败：${err.message}`);
+      }
+    }
+
+    $("btn-open-folder").addEventListener("click", async () => {
+      try {
+        const res = await apiFetch("/api/open-folder", { method: "POST" });
+        showToast(`已打开下载目录：${res.path}`);
+      } catch (err) {
+        showToast(`打开目录失败：${err.message}`);
+      }
+    });
+
+    loadStatsAndSettings();
       } catch (err) {
         showToast(`保存失败：${err.message}`);
       }
@@ -688,6 +754,25 @@
       if (!state.mcpJsonText) return;
       await navigator.clipboard.writeText(state.mcpJsonText);
       showToast("已复制 MCP 配置，直接粘贴到 Claude Desktop / Cursor 即可");
+    });
+
+    
+    async function openLocalPdf(paperId) {
+      try {
+        const res = await apiFetch(`/api/papers/${encodeURIComponent(paperId)}/open-pdf`, { method: "POST" });
+        showToast(`已打开：${res.path}`);
+      } catch (err) {
+        showToast(`打开失败：${err.message}`);
+      }
+    }
+
+    $("btn-open-folder").addEventListener("click", async () => {
+      try {
+        const res = await apiFetch("/api/open-folder", { method: "POST" });
+        showToast(`已打开下载目录：${res.path}`);
+      } catch (err) {
+        showToast(`打开目录失败：${err.message}`);
+      }
     });
 
     loadStatsAndSettings();

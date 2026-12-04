@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -32,10 +34,19 @@ class UserSettingsUpdate(BaseModel):
     daily_download_limit: Optional[int] = Field(default=None, ge=1, le=200)
     batch_confirm_threshold: Optional[int] = Field(default=None, ge=1, le=20)
     api_token: Optional[str] = None
+    custom_pdf_dir: Optional[str] = None
+
+
+def open_path_in_os(path: Path) -> None:
+    if os.name == "nt":
+        os.startfile(str(path))  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)])
+    else:
+        subprocess.Popen(["xdg-open", str(path)])
 
 
 def resolve_static_index() -> Path:
-    """Resolve static/index.html in both source tree and PyInstaller frozen .exe."""
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
         candidate = Path(meipass) / "ustc_paper_hub" / "static" / "index.html"
@@ -45,7 +56,6 @@ def resolve_static_index() -> Path:
 
 
 def build_mcp_client_config(cfg: Settings) -> dict:
-    """Generate ready-to-paste mcpServers JSON for Claude Desktop / Cursor."""
     if getattr(sys, "frozen", False):
         command = sys.executable
         args = ["--mcp"]
@@ -76,7 +86,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     app = FastAPI(
         title="USTC Paper Hub Local API",
-        version="1.0.0",
+        version="1.1.0",
         description="Local-only paper search, OA/USTC Shibboleth download, Web UI, and AI tool API.",
     )
 
@@ -102,6 +112,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             "unpaywall_email": cfg.unpaywall_email,
             "daily_download_limit": cfg.daily_download_limit,
             "batch_confirm_threshold": cfg.batch_confirm_threshold,
+            "custom_pdf_dir": cfg.custom_pdf_dir,
+            "pdf_dir": str(cfg.pdf_dir),
             "has_api_token": bool(cfg.api_token),
             "has_ustc_session": cfg.has_ustc_session(),
             "data_dir": str(cfg.data_dir),
@@ -115,6 +127,12 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         downloader.unpaywall.email = cfg.unpaywall_email
         return {"status": "saved", "settings": get_settings()}
 
+    @app.post("/api/open-folder", dependencies=[Depends(verify_token)])
+    def open_download_folder() -> dict[str, str]:
+        cfg.ensure_dirs()
+        open_path_in_os(cfg.pdf_dir)
+        return {"status": "opened", "path": str(cfg.pdf_dir)}
+
     @app.get("/api/mcp-config", dependencies=[Depends(verify_token)])
     def get_mcp_config() -> dict:
         return build_mcp_client_config(cfg)
@@ -122,7 +140,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     @app.post("/api/auth/login", dependencies=[Depends(verify_token)])
     def trigger_ustc_login() -> dict[str, str]:
         if login_lock.locked():
-            return {"status": "running", "message": "校内登录窗口已打开，请在弹出的浏览器中完成登录。"}
+            return {"status": "running", "message": "校内登录窗口已打开，请完成登录后关闭该浏览器窗口再点下载。"}
 
         def _worker() -> None:
             with login_lock:
@@ -134,7 +152,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         threading.Thread(target=_worker, daemon=True).start()
         return {
             "status": "launched",
-            "message": "正在本机弹出浏览器打开 idp.ustc.edu.cn，请手动登录本人账号后关闭窗口。",
+            "message": "已弹出本机 Edge 打开 idp.ustc.edu.cn，登录成功后请关闭该浏览器窗口再点下载。",
         }
 
     @app.post("/api/search", response_model=SearchResponse, dependencies=[Depends(verify_token)])
@@ -152,6 +170,14 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         if q:
             return storage.search_local(q, limit=limit)
         return storage.list_papers(limit=limit)
+
+    @app.post("/api/papers/{paper_id:path}/open-pdf", dependencies=[Depends(verify_token)])
+    def open_paper_pdf(paper_id: str) -> dict[str, str]:
+        paper = storage.get_paper(unquote(paper_id))
+        if not paper or not paper.local_pdf_path or not Path(paper.local_pdf_path).exists():
+            raise HTTPException(status_code=404, detail="本地 PDF 文件不存在，请先下载。")
+        open_path_in_os(Path(paper.local_pdf_path))
+        return {"status": "opened", "path": paper.local_pdf_path}
 
     @app.get("/api/papers/{paper_id:path}/bibtex", dependencies=[Depends(verify_token)])
     def get_bibtex(paper_id: str) -> dict[str, str]:

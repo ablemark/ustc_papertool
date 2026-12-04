@@ -10,6 +10,13 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
+def _default_data_dir() -> Path:
+    docs = Path.home() / "Documents"
+    if docs.exists():
+        return docs / "USTC_Paper_Hub"
+    return Path.home() / "USTC_Paper_Hub"
+
+
 def _env_str(name: str, default: str) -> str:
     return os.getenv(f"USTC_PAPER_{name}", default)
 
@@ -29,11 +36,13 @@ PERSISTED_FIELDS = (
     "daily_download_limit",
     "batch_confirm_threshold",
     "api_token",
+    "custom_pdf_dir",
 )
 
 
 class Settings(BaseModel):
-    data_dir: Path = Field(default_factory=lambda: Path(_env_str("DATA_DIR", str(Path.home() / ".ustc_paper_hub"))))
+    data_dir: Path = Field(default_factory=lambda: Path(_env_str("DATA_DIR", str(_default_data_dir()))))
+    custom_pdf_dir: str = Field(default_factory=lambda: _env_str("PDF_DIR", ""))
     unpaywall_email: str = Field(default_factory=lambda: _env_str("UNPAYWALL_EMAIL", "your_email@mail.ustc.edu.cn"))
 
     # Anti-abuse & rate-limiting guardrails
@@ -60,6 +69,8 @@ class Settings(BaseModel):
 
     @property
     def pdf_dir(self) -> Path:
+        if self.custom_pdf_dir.strip():
+            return Path(self.custom_pdf_dir.strip()).expanduser()
         return self.data_dir / "pdfs"
 
     @property
@@ -77,7 +88,6 @@ class Settings(BaseModel):
         self.browser_profile_dir.mkdir(parents=True, exist_ok=True)
 
     def load_persisted(self) -> "Settings":
-        """Load user-saved settings from ~/.ustc_paper_hub/settings.json if present."""
         if not self.settings_file.exists():
             return self
         try:
@@ -94,6 +104,7 @@ class Settings(BaseModel):
         for key in PERSISTED_FIELDS:
             if key in updates and updates[key] is not None:
                 setattr(self, key, updates[key])
+        self.ensure_dirs()
         payload = {k: getattr(self, k) for k in PERSISTED_FIELDS}
         self.settings_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 

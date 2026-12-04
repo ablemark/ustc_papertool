@@ -209,3 +209,21 @@ class TestAuditRegressions(unittest.TestCase):
         desktop_src = (Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "desktop.py").read_text(encoding="utf-8")
         self.assertNotIn("from .", desktop_src)
         self.assertIn("log_config=None", desktop_src)
+
+
+class TestV11Fixes(unittest.TestCase):
+    def test_extract_pdf_url_from_html_landing_page(self) -> None:
+        from ustc_paper_hub.downloader import extract_pdf_url_from_html
+
+        html = '<html><head><meta name="citation_pdf_url" content="/articles/12345.pdf"></head></html>'
+        self.assertEqual(
+            extract_pdf_url_from_html(html, "https://example.org/articles/12345"),
+            "https://example.org/articles/12345.pdf",
+        )
+
+    def test_ui_has_open_folder_and_open_pdf(self) -> None:
+        ui_path = Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "static" / "index.html"
+        html = ui_path.read_text(encoding="utf-8")
+        self.assertIn("/api/open-folder", html)
+        self.assertIn("/open-pdf", html)
+        self.assertIn("set-pdf-dir", html)

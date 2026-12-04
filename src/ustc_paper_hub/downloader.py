@@ -7,8 +7,10 @@ import hashlib
 import os
 import random
 import re
+import time
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import urljoin
 
 import httpx
 
@@ -38,6 +40,20 @@ def preferred_browser_channels() -> tuple[Optional[str], ...]:
     return (None, "chrome", "msedge")
 
 
+def extract_pdf_url_from_html(html: str, base_url: str) -> Optional[str]:
+    """Extract PDF download URL from HTML landing pages (e.g., citation_pdf_url meta tag)."""
+    patterns = (
+        r'<meta[^>]+name=["\']citation_pdf_url["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+name=["\']citation_pdf_url["\']',
+        r'href=["\']([^"\']+\.pdf(?:\?[^"\']*)?)["\']',
+    )
+    for pat in patterns:
+        m = re.search(pat, html, flags=re.IGNORECASE)
+        if m:
+            return urljoin(base_url, m.group(1).strip())
+    return None
+
+
 class UnpaywallResolver:
     def __init__(self, email: str):
         self.email = email
@@ -56,20 +72,20 @@ class UnpaywallResolver:
 
 class USTCBridgeDownloader:
     """
-    Local-only Playwright persistent browser bridge.
-    Reuses the user's own USTC Unified Identity (https://idp.ustc.edu.cn/) session stored locally,
-    preferring Windows built-in Microsoft Edge with dedicated publisher adapters.
+    Local-only Playwright persistent browser bridge using sync_playwright() in a worker thread
+    (immune to Windows Uvicorn event-loop subprocess restrictions).
     """
 
     def __init__(self, settings: Settings):
         self.settings = settings
 
-    def _launch_sync_context(self, playwright_obj: Any):
+    def _launch_sync_context(self, playwright_obj: Any, accept_downloads: bool = True):
         last_err: Optional[Exception] = None
         for channel in preferred_browser_channels():
             kwargs: dict[str, Any] = {
                 "user_data_dir": str(self.settings.browser_profile_dir),
                 "headless": False,
+                "accept_downloads": accept_downloads,
             }
             if channel:
                 kwargs["channel"] = channel
@@ -77,38 +93,21 @@ class USTCBridgeDownloader:
                 return playwright_obj.chromium.launch_persistent_context(**kwargs)
             except Exception as exc:
                 last_err = exc
-        raise RuntimeError(f"无法启动本地浏览器（Edge/Chrome/Chromium）：{last_err}")
-
-    async def _launch_async_context(self, playwright_obj: Any):
-        last_err: Optional[Exception] = None
-        for channel in preferred_browser_channels():
-            kwargs: dict[str, Any] = {
-                "user_data_dir": str(self.settings.browser_profile_dir),
-                "headless": False,
-                "accept_downloads": True,
-            }
-            if channel:
-                kwargs["channel"] = channel
-            try:
-                return await playwright_obj.chromium.launch_persistent_context(**kwargs)
-            except Exception as exc:
-                last_err = exc
-        raise RuntimeError(f"无法启动本地浏览器（Edge/Chrome/Chromium）：{last_err}")
+        raise RuntimeError(
+            f"无法启动本地浏览器（请先关闭之前打开的校内登录浏览器窗口再重试）：{last_err}"
+        )
 
     def interactive_login(self) -> None:
         try:
             from playwright.sync_api import sync_playwright
         except ImportError as exc:
-            raise RuntimeError(
-                "未安装 playwright，请运行: pip install -e '.[bridge]'"
-            ) from exc
+            raise RuntimeError("未安装 playwright，请运行: pip install -e '.[bridge]'") from exc
 
         self.settings.ensure_dirs()
         with sync_playwright() as p:
-            context = self._launch_sync_context(p)
+            context = self._launch_sync_context(p, accept_downloads=False)
             page = context.pages[0] if context.pages else context.new_page()
-            page.goto(self.settings.ustc_idp_portal_url, wait_until="domcontentloaded")
-            print("请在弹出的浏览器中完成本人中科大统一身份认证，确认可正常访问目标数据库后关闭窗口。")
+            page.goto(self.settings.ustc_idp_portal_url, wait_until="domcontentloaded", timeout=45000)
             try:
                 page.wait_for_event("close", timeout=0)
             except Exception:
@@ -119,10 +118,10 @@ class USTCBridgeDownloader:
                 except Exception:
                     pass
 
-    async def _wait_if_manual_needed(self, page: Any, timeout_sec: int = 90) -> None:
+    def _wait_if_manual_needed_sync(self, page: Any, timeout_sec: int = 90) -> None:
         snippet = ""
         try:
-            snippet = (await page.inner_text("body"))[:800]
+            snippet = (page.inner_text("body") or "")[:800]
         except Exception:
             pass
         reason = detect_human_intervention(page.url, snippet)
@@ -130,62 +129,96 @@ class USTCBridgeDownloader:
             return
         print(f"[需要人工协助] {reason}（最多等待 {timeout_sec} 秒）")
         for _ in range(timeout_sec // 2):
-            await asyncio.sleep(2)
+            time.sleep(2)
             try:
-                cur_text = (await page.inner_text("body"))[:800]
+                cur_text = (page.inner_text("body") or "")[:800]
             except Exception:
                 cur_text = ""
             if not detect_human_intervention(page.url, cur_text):
                 return
 
-    async def download_by_doi(self, doi: str, target_path: Path) -> bool:
+    def download_by_doi_sync(self, doi_or_url: str, target_path: Path) -> tuple[bool, str]:
         try:
-            from playwright.async_api import async_playwright
+            from playwright.sync_api import sync_playwright
         except ImportError:
-            return False
+            return False, "当前环境未包含 playwright 浏览器桥接组件。"
 
         self.settings.ensure_dirs()
-        async with async_playwright() as p:
-            context = await self._launch_async_context(p)
-            try:
-                page = context.pages[0] if context.pages else await context.new_page()
-                target_url = doi if doi.startswith("http") else f"https://doi.org/{doi}"
-                await page.goto(target_url, wait_until="domcontentloaded", timeout=35000)
-                await self._wait_if_manual_needed(page)
+        target_url = doi_or_url if doi_or_url.startswith("http") else f"https://doi.org/{doi_or_url}"
 
-                adapter = resolve_adapter(page.url)
+        try:
+            with sync_playwright() as p:
+                context = self._launch_sync_context(p, accept_downloads=True)
+                saved = {"ok": False}
 
-                direct_url = adapter.derive_pdf_url(page.url)
-                if direct_url:
-                    api_resp = await context.request.get(direct_url, timeout=30000)
-                    if api_resp.ok:
-                        body = await api_resp.body()
-                        ctype = (api_resp.headers.get("content-type") or "").lower()
-                        if "pdf" in ctype or body.startswith(b"%PDF"):
-                            target_path.parent.mkdir(parents=True, exist_ok=True)
-                            target_path.write_bytes(body)
-                            return target_path.stat().st_size > 1024
+                def _handle_download(dl: Any) -> None:
+                    try:
+                        target_path.parent.mkdir(parents=True, exist_ok=True)
+                        dl.save_as(str(target_path))
+                        if target_path.exists() and target_path.stat().st_size > 1024:
+                            saved["ok"] = True
+                    except Exception:
+                        pass
 
-                for selector in adapter.pdf_selectors:
-                    locator = page.locator(selector).first
-                    if await locator.count() > 0:
-                        try:
-                            async with page.expect_download(timeout=30000) as dl_info:
-                                await locator.click()
-                            download = await dl_info.value
-                            await download.save_as(str(target_path))
-                            if target_path.exists() and target_path.stat().st_size > 1024:
-                                return True
-                        except Exception:
-                            await self._wait_if_manual_needed(page, timeout_sec=45)
-                return False
-            except Exception:
-                return False
-            finally:
+                context.on("page", lambda pg: pg.on("download", _handle_download))
                 try:
-                    await context.close()
-                except Exception:
-                    pass
+                    page = context.pages[0] if context.pages else context.new_page()
+                    page.on("download", _handle_download)
+
+                    page.goto(target_url, wait_until="domcontentloaded", timeout=45000)
+                    time.sleep(1.5)
+                    self._wait_if_manual_needed_sync(page)
+
+                    if saved["ok"]:
+                        return True, "已通过校内浏览器捕获下载。"
+
+                    adapter = resolve_adapter(page.url)
+
+                    # Step 1: Fast authenticated direct PDF fetch (IEEE / ACM / Nature)
+                    direct_url = adapter.derive_pdf_url(page.url)
+                    if direct_url:
+                        api_resp = context.request.get(direct_url, timeout=30000)
+                        if api_resp.ok:
+                            body = api_resp.body()
+                            ctype = (api_resp.headers.get("content-type") or "").lower()
+                            if "pdf" in ctype or body.startswith(b"%PDF"):
+                                target_path.parent.mkdir(parents=True, exist_ok=True)
+                                target_path.write_bytes(body)
+                                if target_path.stat().st_size > 1024:
+                                    return True, f"已通过 {adapter.name} 校内权限直下。"
+
+                    # Step 2: Click publisher PDF button
+                    for selector in adapter.pdf_selectors:
+                        locator = page.locator(selector).first
+                        if locator.count() > 0:
+                            try:
+                                locator.click(timeout=8000)
+                                for _ in range(15):
+                                    if saved["ok"]:
+                                        return True, f"已通过 {adapter.name} 下载完成。"
+                                    time.sleep(1)
+                            except Exception:
+                                continue
+
+                    # Step 3: If auto-click didn't trigger download, wait up to 45s for user to click PDF in browser
+                    for _ in range(45):
+                        if saved["ok"]:
+                            return True, "已自动捕获你在浏览器中点击下载的 PDF。"
+                        if page.is_closed():
+                            break
+                        time.sleep(1)
+
+                    return False, f"已打开 {adapter.name} 页面（{page.url}），但未捕获到 PDF 下载；请确认校内权限有效或手动点击页面上的 PDF 按钮。"
+                finally:
+                    try:
+                        context.close()
+                    except Exception:
+                        pass
+        except Exception as exc:
+            return False, f"校内浏览器启动或跳转失败：{exc}"
+
+    async def download_by_doi(self, doi_or_url: str, target_path: Path) -> tuple[bool, str]:
+        return await asyncio.to_thread(self.download_by_doi_sync, doi_or_url, target_path)
 
 
 class DownloadManager:
@@ -201,11 +234,23 @@ class DownloadManager:
         if resp.status_code != 200:
             return False
         content_type = resp.headers.get("content-type", "").lower()
-        if "pdf" not in content_type and not resp.content.startswith(b"%PDF"):
-            return False
-        target_path.parent.mkdir(parents=True, exist_ok=True)
-        target_path.write_bytes(resp.content)
-        return True
+        if "pdf" in content_type or resp.content.startswith(b"%PDF"):
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            target_path.write_bytes(resp.content)
+            return target_path.stat().st_size > 1024
+
+        # If OpenAlex/Unpaywall gave an HTML landing page, extract citation_pdf_url and retry once
+        if "html" in content_type:
+            pdf_link = extract_pdf_url_from_html(resp.text, str(resp.url))
+            if pdf_link and pdf_link != url:
+                resp2 = await client.get(pdf_link, timeout=30.0)
+                if resp2.status_code == 200 and (
+                    "pdf" in resp2.headers.get("content-type", "").lower() or resp2.content.startswith(b"%PDF")
+                ):
+                    target_path.parent.mkdir(parents=True, exist_ok=True)
+                    target_path.write_bytes(resp2.content)
+                    return target_path.stat().st_size > 1024
+        return False
 
     async def download_batch(self, req: DownloadRequest) -> DownloadBatchResponse:
         self.settings.ensure_dirs()
@@ -231,7 +276,7 @@ class DownloadManager:
 
         async with self._serial_lock:
             async with httpx.AsyncClient(
-                headers={"User-Agent": "ustc-paper-hub/1.0.0 (local-academic-assistant)"},
+                headers={"User-Agent": "ustc-paper-hub/1.1.0 (local-academic-assistant)"},
                 follow_redirects=True,
             ) as client:
                 for idx, pid in enumerate(req.paper_ids):
@@ -253,7 +298,7 @@ class DownloadManager:
                                 status="already_exists",
                                 local_pdf_path=paper.local_pdf_path,
                                 local_md_path=paper.local_md_path,
-                                message="本地已存在该 PDF。",
+                                message=f"本地已存在：{paper.local_pdf_path}",
                             )
                         )
                         continue
@@ -278,10 +323,11 @@ class DownloadManager:
                         oa_url = await self.unpaywall.resolve_pdf_url(paper.doi, client)
 
                     downloaded_channel: Optional[str] = None
+                    bridge_msg = ""
                     if oa_url and await self._download_pdf_http(oa_url, target_pdf, client):
                         downloaded_channel = "downloaded_oa"
-                    elif req.allow_ustc_bridge and paper.doi:
-                        ok = await self.ustc_bridge.download_by_doi(paper.doi, target_pdf)
+                    elif req.allow_ustc_bridge and (paper.doi or oa_url):
+                        ok, bridge_msg = await self.ustc_bridge.download_by_doi(paper.doi or oa_url or "", target_pdf)
                         if ok:
                             downloaded_channel = "downloaded_ustc_bridge"
 
@@ -291,7 +337,7 @@ class DownloadManager:
                             DownloadItemResult(
                                 paper_id=paper.paper_id,
                                 status="failed",
-                                message="未找到可用 OA 全文；如需走校内 CARSI 权限，请先完成校内登录并勾选「允许校内 CARSI 桥接」。",
+                                message=bridge_msg or "未找到可用 OA 全文；如需走校内 CARSI 权限，请先完成校内登录（完成后关闭登录窗口）并勾选「允许校内 CARSI 桥接」。",
                             )
                         )
                         continue
@@ -316,7 +362,7 @@ class DownloadManager:
                             status=downloaded_channel,  # type: ignore[arg-type]
                             local_pdf_path=paper.local_pdf_path,
                             local_md_path=paper.local_md_path,
-                            message="下载并解析完成。",
+                            message=f"已保存到：{target_pdf}",
                         )
                     )
 
