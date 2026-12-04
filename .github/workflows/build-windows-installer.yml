@@ -32,12 +32,6 @@ jobs:
       - name: Build application bundle with PyInstaller
         run: pyinstaller --clean --noconfirm ustc-paper-hub.spec
 
-      - name: Bundle Chromium browser into application folder (zero post-install setup)
-        shell: pwsh
-        run: |
-          $env:PLAYWRIGHT_BROWSERS_PATH = "$PWD\dist\USTC-Paper-Hub\playwright-browsers"
-          playwright install chromium
-
       - name: Build Windows Setup.exe with Inno Setup
         shell: pwsh
         run: |
