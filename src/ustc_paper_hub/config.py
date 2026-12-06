@@ -78,6 +78,10 @@ class Settings(BaseModel):
         return self.data_dir / "markdown"
 
     @property
+    def notes_dir(self) -> Path:
+        return self.data_dir / "notes"
+
+    @property
     def browser_profile_dir(self) -> Path:
         return self.data_dir / "browser_profile"
 
@@ -85,6 +89,7 @@ class Settings(BaseModel):
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.pdf_dir.mkdir(parents=True, exist_ok=True)
         self.md_dir.mkdir(parents=True, exist_ok=True)
+        self.notes_dir.mkdir(parents=True, exist_ok=True)
         self.browser_profile_dir.mkdir(parents=True, exist_ok=True)
 
     def load_persisted(self) -> "Settings":

@@ -3,23 +3,24 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>USTC Paper Hub — 本地论文检索与 AI 知识库</title>
+  <title>USTC Paper Hub v2.0 — 科研文献管理与阅读工作台</title>
   <style>
     :root {
-      --bg: #f6f7f9;
+      --bg: #f4f6f9;
       --surface: #ffffff;
-      --surface-muted: #f0f2f5;
-      --border: #e2e6ed;
-      --text: #181c23;
-      --text-muted: #5c6675;
+      --surface-muted: #f0f2f6;
+      --border: #e1e6ef;
+      --text: #161b26;
+      --text-muted: #5b6575;
       --accent: #1a56db;
       --accent-soft: #e8f0fe;
       --green: #0f766e;
       --green-soft: #e6f6f4;
       --amber: #b45309;
       --amber-soft: #fef3c7;
-      --radius: 12px;
-      --shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+      --purple: #4338ca;
+      --purple-soft: #eef2ff;
+      --radius: 10px;
     }
     * { box-sizing: border-box; }
     body {
@@ -27,276 +28,342 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
       background: var(--bg);
       color: var(--text);
-      line-height: 1.55;
+      line-height: 1.5;
     }
     header {
       position: sticky;
       top: 0;
       z-index: 20;
-      background: rgba(255, 255, 255, 0.94);
-      backdrop-filter: blur(10px);
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(8px);
       border-bottom: 1px solid var(--border);
-      padding: 12px 24px;
+      padding: 10px 18px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 14px;
+      gap: 12px;
       flex-wrap: wrap;
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; }
-    .pill {
-      font-size: 12px;
-      font-weight: 500;
-      padding: 3px 9px;
-      border-radius: 999px;
-      background: var(--accent-soft);
-      color: var(--accent);
-    }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; }
+    .pill { font-size: 11.5px; font-weight: 500; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
     .pill.green { background: var(--green-soft); color: var(--green); }
     .pill.amber { background: var(--amber-soft); color: var(--amber); }
+    .pill.purple { background: var(--purple-soft); color: var(--purple); }
     .pill.muted { background: var(--surface-muted); color: var(--text-muted); }
-    .stats-bar { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-muted); flex-wrap: wrap; }
-    .stats-bar strong { color: var(--text); }
-    .layout {
-      max-width: 1380px;
-      margin: 20px auto;
-      padding: 0 20px 40px;
+    .toolbar { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-muted); flex-wrap: wrap; }
+    .toolbar strong { color: var(--text); }
+
+    .workspace {
       display: grid;
-      grid-template-columns: minmax(0, 1.35fr) minmax(340px, 0.95fr);
-      gap: 20px;
+      grid-template-columns: 220px minmax(0, 1.15fr) minmax(380px, 1fr);
+      gap: 14px;
+      padding: 14px 16px 28px;
+      max-width: 1600px;
+      margin: 0 auto;
       align-items: start;
     }
-    @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
+    @media (max-width: 1120px) {
+      .workspace { grid-template-columns: 200px 1fr; }
+      .reader-pane { grid-column: 1 / -1; position: static !important; max-height: none !important; }
+    }
+    @media (max-width: 760px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      box-shadow: var(--shadow);
-      padding: 18px;
+      padding: 14px;
     }
-    .tabs {
-      display: inline-flex;
-      background: var(--surface-muted);
-      padding: 3px;
-      border-radius: 9px;
-      margin-bottom: 14px;
-    }
-    .tab-btn {
-      border: none;
-      background: transparent;
-      padding: 6px 14px;
+    .sidebar { position: sticky; top: 64px; display: flex; flex-direction: column; gap: 12px; }
+    .nav-group-title { font-size: 11.5px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; margin: 6px 4px; display: flex; justify-content: space-between; align-items: center; }
+    .nav-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 7px 10px;
       border-radius: 7px;
       font-size: 13px;
-      font-weight: 600;
-      color: var(--text-muted);
       cursor: pointer;
-    }
-    .tab-btn.active { background: var(--surface); color: var(--accent); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
-    .search-row { display: flex; gap: 10px; margin-bottom: 12px; }
-    input[type="text"], input[type="number"], input[type="password"], input[type="email"] {
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 9px 12px;
-      font-size: 14px;
-      outline: none;
-      background: var(--surface);
       color: var(--text);
+      border: none;
+      background: transparent;
+      width: 100%;
+      text-align: left;
     }
-    input:focus { border-color: var(--accent); }
-    .search-input { flex: 1; }
-    .filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; font-size: 13px; color: var(--text-muted); }
-    .filters input[type="number"] { width: 82px; padding: 5px 8px; font-size: 13px; }
+    .nav-item:hover { background: var(--surface-muted); }
+    .nav-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
     .btn {
       border: 1px solid var(--border);
       background: var(--surface);
       color: var(--text);
-      padding: 8px 14px;
-      border-radius: 8px;
-      font-size: 13px;
+      padding: 6px 12px;
+      border-radius: 7px;
+      font-size: 12.5px;
       font-weight: 600;
       cursor: pointer;
     }
     .btn:hover { background: var(--surface-muted); }
     .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
     .btn.primary:hover { background: #1648b8; }
-    .btn.sm { padding: 5px 10px; font-size: 12px; }
-    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn.xs { padding: 4px 8px; font-size: 11.5px; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    input[type="text"], input[type="number"], input[type="password"], input[type="email"], select, textarea {
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 7px 10px;
+      font-size: 13px;
+      background: var(--surface);
+      color: var(--text);
+      outline: none;
+      font-family: inherit;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+    .search-row { display: flex; gap: 8px; margin-bottom: 10px; }
+    .search-row input { flex: 1; min-width: 0; }
+    .filters { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; font-size: 12px; color: var(--text-muted); }
+    .filters input[type="number"] { width: 68px; padding: 4px 6px; font-size: 12px; }
+    .filters select { padding: 4px 6px; font-size: 12px; }
+
     .batch-bar {
       display: flex;
       justify-content: space-between;
       align-items: center;
       flex-wrap: wrap;
-      gap: 10px;
-      margin: 16px 0 12px;
-      padding: 10px 14px;
+      gap: 8px;
+      margin: 10px 0;
+      padding: 8px 12px;
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 10px;
-      font-size: 13px;
+      border-radius: 8px;
+      font-size: 12.5px;
     }
-    .paper-list { display: flex; flex-direction: column; gap: 12px; }
+
+    .paper-list { display: flex; flex-direction: column; gap: 10px; }
     .paper-item {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 14px 16px;
+      padding: 12px 14px;
       display: flex;
-      gap: 12px;
+      gap: 10px;
     }
-    .paper-item.selected { border-color: var(--accent); background: #fafcff; }
+    .paper-item.active-paper { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.12); }
     .paper-body { flex: 1; min-width: 0; }
-    .paper-title { font-weight: 650; font-size: 15px; margin: 0 0 6px; }
-    .paper-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; color: var(--text-muted); margin-bottom: 8px; }
-    .paper-abstract {
-      font-size: 13px;
-      color: #374151;
-      margin: 0 0 10px;
-      display: -webkit-box;
-      -webkit-line-clamp: 3;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
-      cursor: pointer;
-    }
+    .paper-title { font-weight: 650; font-size: 14px; margin: 0 0 5px; display: flex; align-items: flex-start; gap: 6px; }
+    .star-btn { border: none; background: none; cursor: pointer; font-size: 15px; padding: 0; line-height: 1.2; color: #cbd5e1; }
+    .star-btn.on { color: #f59e0b; }
+    .paper-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 11.5px; color: var(--text-muted); margin-bottom: 6px; }
+    .paper-abstract { font-size: 12.5px; color: #374151; margin: 0 0 8px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
     .paper-abstract.expanded { -webkit-line-clamp: unset; }
-    .paper-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    .preview-panel { position: sticky; top: 76px; max-height: calc(100vh - 96px); display: flex; flex-direction: column; }
-    .preview-header {
+    .paper-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+    .reader-pane {
+      position: sticky;
+      top: 64px;
+      height: calc(100vh - 82px);
       display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      padding-bottom: 12px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 12px;
-      flex-wrap: wrap;
+      flex-direction: column;
+      padding: 12px;
     }
-    .preview-content { overflow-y: auto; font-size: 13.5px; color: #24292f; min-height: 280px; max-height: calc(100vh - 220px); }
-    .preview-content h1, .preview-content h2, .preview-content h3 { margin: 14px 0 8px; font-size: 15px; }
-    .preview-content pre, .code-box {
-      background: var(--surface-muted);
-      padding: 10px 12px;
-      border-radius: 8px;
-      overflow-x: auto;
-      font-size: 12px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      white-space: pre-wrap;
-      word-break: break-all;
-    }
-    .empty { text-align: center; color: var(--text-muted); padding: 36px 16px; font-size: 14px; }
-    .toast {
-      position: fixed;
-      bottom: 20px;
-      right: 20px;
-      background: #111827;
-      color: #fff;
-      padding: 10px 16px;
-      border-radius: 9px;
-      font-size: 13px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
-      display: none;
-      z-index: 50;
-      max-width: 400px;
-    }
-    .modal-backdrop {
-      position: fixed;
-      inset: 0;
-      background: rgba(15, 23, 42, 0.45);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      z-index: 40;
-      padding: 16px;
-    }
-    .modal {
-      background: var(--surface);
-      border-radius: var(--radius);
-      max-width: 520px;
-      width: 100%;
-      padding: 20px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
-    }
-    .modal h3 { margin: 0 0 8px; font-size: 16px; }
-    .modal p { margin: 0 0 12px; font-size: 13px; color: var(--text-muted); }
-    .field { margin-bottom: 12px; }
-    .field label { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 4px; color: var(--text); }
+    .pane-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); padding-bottom: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+    .pane-tab { border: none; background: var(--surface-muted); color: var(--text-muted); padding: 5px 11px; border-radius: 6px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+    .pane-tab.active { background: var(--accent); color: #fff; }
+    .pane-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+    .pdf-frame { width: 100%; height: 100%; border: 1px solid var(--border); border-radius: 8px; background: #eef1f5; }
+    .note-editor { flex: 1; width: 100%; resize: none; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.6; }
+    .scroll-box { flex: 1; overflow-y: auto; font-size: 13px; padding-right: 4px; }
+    .scroll-box pre { background: var(--surface-muted); padding: 8px; border-radius: 6px; overflow-x: auto; font-size: 12px; }
+
+    .empty { text-align: center; color: var(--text-muted); padding: 32px 12px; font-size: 13px; }
+    .toast { position: fixed; bottom: 18px; right: 18px; background: #111827; color: #fff; padding: 9px 14px; border-radius: 8px; font-size: 12.5px; display: none; z-index: 60; max-width: 420px; }
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); display: none; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
+    .modal { background: var(--surface); border-radius: var(--radius); max-width: 500px; width: 100%; padding: 18px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2); }
+    .modal h3 { margin: 0 0 8px; font-size: 15.5px; }
+    .modal p { margin: 0 0 12px; font-size: 12.5px; color: var(--text-muted); }
+    .field { margin-bottom: 10px; }
+    .field label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px; }
     .field input { width: 100%; }
-    .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+    .code-box { background: var(--surface-muted); padding: 10px; border-radius: 8px; font-family: ui-monospace, monospace; font-size: 11.5px; white-space: pre-wrap; word-break: break-all; }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
       <span>USTC Paper Hub</span>
-      <span class="pill">127.0.0.1 仅本机</span>
+      <span class="pill">v2.0 闭环工作台</span>
       <span class="pill muted" id="session-badge">校内会话：未检测</span>
     </div>
-    <div class="stats-bar">
+    <div class="toolbar">
       <span>库内 <strong id="stat-total">-</strong></span>
-      <span>已下 <strong id="stat-pdfs">-</strong></span>
+      <span>PDF <strong id="stat-pdfs">-</strong></span>
       <span>今日额度 <strong id="stat-quota">-</strong></span>
-      <button class="btn sm" id="btn-open-folder">打开下载目录</button>
-      <button class="btn sm" id="btn-ustc-login">中科大校内登录</button>
-      <button class="btn sm" id="btn-mcp">AI 接入 (MCP)</button>
-      <button class="btn sm" id="btn-settings">设置</button>
+      <button class="btn xs" id="btn-open-folder">下载目录</button>
+      <button class="btn xs" id="btn-ustc-login">中科大校内登录</button>
+      <button class="btn xs" id="btn-mcp">AI 接入 (MCP)</button>
+      <button class="btn xs" id="btn-settings">设置</button>
     </div>
   </header>
 
-  <main class="layout">
+  <main class="workspace">
+    <!-- Left Sidebar: Navigation & Collections -->
+    <aside class="card sidebar">
+      <div>
+        <div class="nav-group-title">工作视图</div>
+        <button class="nav-item active" data-view="online"><span>在线四引擎检索</span></button>
+        <button class="nav-item" data-view="all"><span>全部本地文献</span></button>
+        <button class="nav-item" data-view="starred"><span>星标收藏</span></button>
+        <button class="nav-item" data-view="reading"><span>精读中</span></button>
+        <button class="nav-item" data-view="read"><span>已读 / 已引用</span></button>
+      </div>
+
+      <div>
+        <div class="nav-group-title">
+          <span>研究专题</span>
+          <button class="btn xs" id="btn-new-col">+ 新建</button>
+        </div>
+        <div id="collection-list"></div>
+      </div>
+
+      <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:6px;">
+        <input type="file" id="pdf-upload-input" accept=".pdf,application/pdf" style="display:none;" />
+        <button class="btn primary xs" id="btn-import-pdf">+ 导入本地 PDF</button>
+        <button class="btn xs" id="btn-export-bib">导出当前 BibTeX</button>
+      </div>
+    </aside>
+
+    <!-- Center Column: Search & Paper List -->
     <section>
       <div class="card">
-        <div class="tabs">
-          <button class="tab-btn active" data-mode="online">在线聚合检索</button>
-          <button class="tab-btn" data-mode="local">本地文献库</button>
-        </div>
-
         <form id="search-form" class="search-row">
-          <input id="query-input" class="search-input" type="text" placeholder="输入关键词、标题或 DOI，例如 diffusion transformer" />
+          <input id="query-input" type="text" placeholder="输入关键词、DOI 或 arXiv ID，回车检索..." />
           <button type="submit" class="btn primary" id="btn-search">检索</button>
         </form>
 
         <div class="filters" id="online-filters">
-          <label>年份 <input id="year-from" type="number" placeholder="2020" /> - <input id="year-to" type="number" placeholder="2026" /></label>
-          <label>条数 <input id="limit-input" type="number" value="10" min="1" max="50" /></label>
+          <label>年份 <input id="year-from" type="number" placeholder="2020" />-<input id="year-to" type="number" placeholder="2026" /></label>
+          <label>排序
+            <select id="sort-select">
+              <option value="relevance">综合推荐</option>
+              <option value="citations">高被引</option>
+              <option value="year">最新</option>
+            </select>
+          </label>
+          <label>来源
+            <select id="pub-filter">
+              <option value="ALL">全部</option>
+              <option value="IEEE Xplore">IEEE Xplore</option>
+              <option value="ACM DL">ACM DL</option>
+              <option value="Nature">Nature</option>
+              <option value="Elsevier">Elsevier</option>
+              <option value="Springer">Springer</option>
+              <option value="ACS">ACS</option>
+              <option value="Wiley">Wiley</option>
+              <option value="arXiv">arXiv</option>
+            </select>
+          </label>
+          <label>条数 <input id="limit-input" type="number" value="15" min="1" max="50" /></label>
+          <label><input type="checkbox" id="oa-only" /> 仅 OA</label>
           <label><input type="checkbox" id="src-openalex" checked /> OpenAlex</label>
+          <label><input type="checkbox" id="src-s2" checked /> S2</label>
+          <label><input type="checkbox" id="src-crossref" checked /> CrossRef</label>
           <label><input type="checkbox" id="src-arxiv" checked /> arXiv</label>
         </div>
       </div>
 
       <div class="batch-bar">
-        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
           <label><input type="checkbox" id="select-all" /> 全选</label>
           <span>已选 <strong id="selected-count">0</strong> 篇</span>
-          <label title="OA 无法获取时尝试复用本机 idp.ustc.edu.cn 登录态">
-            <input type="checkbox" id="allow-bridge" /> 允许校内 CARSI 桥接
-          </label>
+          <label><input type="checkbox" id="allow-bridge" /> 允许校内 CARSI 桥接</label>
         </div>
-        <button class="btn primary sm" id="btn-batch-download" disabled>批量下载选中</button>
+        <button class="btn primary xs" id="btn-batch-download" disabled>批量下载选中</button>
       </div>
 
       <div id="paper-list" class="paper-list">
-        <div class="card empty">输入关键词开始检索，或切换到「本地文献库」查看已缓存论文。</div>
+        <div class="card empty">在上方输入关键词或 DOI 开始四引擎聚合检索，或在左侧切换到本地文献库与专题。</div>
       </div>
     </section>
 
-    <aside class="card preview-panel">
-      <div class="preview-header">
-        <div style="min-width:0;">
-          <div style="font-weight:650;font-size:14px;" id="preview-title">Markdown 全文预览</div>
-          <div style="font-size:12px;color:var(--text-muted);" id="preview-sub">点击已下载论文的「预览 Markdown」即可查看</div>
-        </div>
-        <div style="display:flex;gap:6px;">
-          <button class="btn sm" id="btn-prev-pages" disabled>上 3 页</button>
-          <button class="btn sm" id="btn-next-pages" disabled>下 3 页</button>
-          <button class="btn sm" id="btn-copy-md" disabled>复制</button>
-        </div>
+    <!-- Right Column: Built-in PDF Reader, Note Editor & Metadata -->
+    <aside class="card reader-pane">
+      <div style="margin-bottom:6px;min-width:0;">
+        <div id="active-title" style="font-weight:700;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">选择一篇论文开始阅读与记笔记</div>
+        <div id="active-sub" style="font-size:11.5px;color:var(--text-muted);">支持软件内直读原版 PDF、编辑本地 Markdown 笔记与元数据</div>
       </div>
-      <div id="preview-content" class="preview-content">
-        <div class="empty">暂无预览内容</div>
+
+      <div class="pane-tabs">
+        <button class="pane-tab active" data-pane="note">精读笔记</button>
+        <button class="pane-tab" data-pane="pdf">原版 PDF</button>
+        <button class="pane-tab" data-pane="md">解析正文</button>
+        <button class="pane-tab" data-pane="meta">元数据编辑</button>
+      </div>
+
+      <!-- Tab 1: Note Editor -->
+      <div class="pane-body" id="pane-note">
+        <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap;">
+          <button class="btn xs" id="btn-note-template" disabled>插入精读模板</button>
+          <button class="btn primary xs" id="btn-note-save" disabled>保存笔记 (同步 .md)</button>
+          <button class="btn xs" id="btn-note-copy" disabled>复制笔记</button>
+        </div>
+        <textarea id="note-textarea" class="note-editor" placeholder="在这里写你的 Markdown 精读笔记，保存后会自动同步到本机 notes/*.md（兼容 Obsidian 与 AI MCP 读写）..."></textarea>
+      </div>
+
+      <!-- Tab 2: Built-in PDF Reader -->
+      <div class="pane-body" id="pane-pdf" style="display:none;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <span style="font-size:11.5px;color:var(--text-muted);" id="pdf-status-text">内置 PDF 阅读器</span>
+          <button class="btn xs" id="btn-open-ext-pdf" disabled>用系统阅读器打开</button>
+        </div>
+        <iframe id="pdf-iframe" class="pdf-frame" title="PDF Reader"></iframe>
+      </div>
+
+      <!-- Tab 3: Parsed Markdown Pages -->
+      <div class="pane-body" id="pane-md" style="display:none;">
+        <div style="display:flex;gap:6px;margin-bottom:8px;align-items:center;">
+          <button class="btn xs" id="btn-prev-pages" disabled>上 3 页</button>
+          <button class="btn xs" id="btn-next-pages" disabled>下 3 页</button>
+          <button class="btn xs" id="btn-copy-md" disabled>复制当前页</button>
+          <span id="md-page-label" style="font-size:11.5px;color:var(--text-muted);"></span>
+        </div>
+        <div id="md-content" class="scroll-box"><div class="empty">点击已下载论文即可查看解析后的 Markdown 正文。</div></div>
+      </div>
+
+      <!-- Tab 4: Metadata Editor -->
+      <div class="pane-body" id="pane-meta" style="display:none;">
+        <div class="scroll-box">
+          <div class="field"><label>标题</label><input id="edit-title" type="text" /></div>
+          <div class="field"><label>年份</label><input id="edit-year" type="number" /></div>
+          <div class="field"><label>期刊 / 会议</label><input id="edit-venue" type="text" /></div>
+          <div class="field"><label>来源库 / 出版商</label><input id="edit-publisher" type="text" /></div>
+          <div class="field">
+            <label>阅读状态</label>
+            <select id="edit-status" style="width:100%;">
+              <option value="unread">未读</option>
+              <option value="reading">精读中</option>
+              <option value="read">已读</option>
+              <option value="cited">已引用</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>所属专题</label>
+            <select id="edit-collection" style="width:100%;"></select>
+          </div>
+          <div class="field"><label>标签（英文逗号分隔）</label><input id="edit-tags" type="text" placeholder="diffusion, survey, baseline" /></div>
+          <div style="display:flex;gap:8px;margin-top:10px;">
+            <button class="btn primary xs" id="btn-meta-save" disabled>保存元数据</button>
+            <button class="btn xs" id="btn-paper-delete" disabled style="color:#b91c1c;">从库中移除</button>
+          </div>
+        </div>
       </div>
     </aside>
   </main>
 
-  <!-- 批量下载安全确认弹窗 -->
+  <!-- Modals -->
   <div class="modal-backdrop" id="confirm-modal">
     <div class="modal">
       <h3>批量下载安全确认</h3>
@@ -308,31 +375,25 @@
     </div>
   </div>
 
-  <!-- 图形化设置弹窗（免敲环境变量） -->
+  <div class="modal-backdrop" id="col-modal">
+    <div class="modal">
+      <h3>新建研究专题</h3>
+      <div class="field"><label>专题名称</label><input id="new-col-name" type="text" placeholder="例如：毕业论文 / Diffusion / 量子计算" /></div>
+      <div class="modal-actions">
+        <button class="btn" id="btn-col-cancel">取消</button>
+        <button class="btn primary" id="btn-col-save">创建</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-backdrop" id="settings-modal">
     <div class="modal">
-      <h3>软件设置（自动保存到本机）</h3>
-      <p>无需手动配置环境变量，修改后点击保存立即生效。</p>
-      <div class="field">
-        <label>个人邮箱（用于 Unpaywall 合法 OA 全文查询）</label>
-        <input id="set-email" type="email" placeholder="your_name@mail.ustc.edu.cn" />
-      </div>
-      <div class="field">
-        <label>单日下载上限（防风控保护）</label>
-        <input id="set-daily-limit" type="number" min="1" max="200" />
-      </div>
-      <div class="field">
-        <label>批量下载人工确认阈值（一次超过该篇数弹窗确认）</label>
-        <input id="set-batch-threshold" type="number" min="1" max="20" />
-      </div>
-      <div class="field">
-        <label>PDF 下载保存目录（留空默认 ~/Documents/USTC_Paper_Hub/pdfs）</label>
-        <input id="set-pdf-dir" type="text" placeholder="例如 D:\Papers" />
-      </div>
-      <div class="field">
-        <label>本地 API Bearer Token（选填，留空不启用）</label>
-        <input id="set-token" type="password" placeholder="留空表示不启用鉴权" />
-      </div>
+      <h3>软件设置</h3>
+      <div class="field"><label>个人邮箱（Unpaywall OA 查询）</label><input id="set-email" type="email" /></div>
+      <div class="field"><label>PDF 下载保存目录（留空默认 ~/Documents/USTC_Paper_Hub/pdfs）</label><input id="set-pdf-dir" type="text" /></div>
+      <div class="field"><label>单日下载上限</label><input id="set-daily-limit" type="number" min="1" max="200" /></div>
+      <div class="field"><label>批量下载确认阈值</label><input id="set-batch-threshold" type="number" min="1" max="20" /></div>
+      <div class="field"><label>本地 API Bearer Token（选填）</label><input id="set-token" type="password" /></div>
       <div class="modal-actions">
         <button class="btn" id="btn-settings-cancel">关闭</button>
         <button class="btn primary" id="btn-settings-save">保存设置</button>
@@ -340,11 +401,10 @@
     </div>
   </div>
 
-  <!-- AI MCP 一键接入配置弹窗 -->
   <div class="modal-backdrop" id="mcp-modal">
     <div class="modal">
       <h3>AI 客户端一键接入（MCP）</h3>
-      <p>已根据你本机路径自动生成配置。复制到 Claude Desktop 或 Cursor 的 <code>mcp.json</code> 中即可让 AI 直接搜论文、下论文和读论文：</p>
+      <p>支持 AI 搜论文、下论文、读正文、归类专题以及直接读写你的精读笔记：</p>
       <div id="mcp-json-box" class="code-box">加载中...</div>
       <div class="modal-actions">
         <button class="btn" id="btn-mcp-close">关闭</button>
@@ -356,17 +416,20 @@
   <div class="toast" id="toast"></div>
 
   <script>
+    const STATUS_LABELS = { unread: "未读", reading: "精读中", read: "已读", cited: "已引用" };
     const state = {
-      mode: "online",
+      view: "online",
+      activeCollectionId: null,
+      collections: [],
       papers: [],
       selected: new Set(),
-      previewPaperId: null,
-      previewStart: 1,
-      previewRaw: "",
+      activePaperId: null,
+      activePane: "note",
+      mdStart: 1,
+      mdRaw: "",
       pendingBatchIds: null,
       mcpJsonText: "",
     };
-
     const $ = (id) => document.getElementById(id);
 
     function showToast(msg) {
@@ -374,32 +437,33 @@
       el.textContent = msg;
       el.style.display = "block";
       clearTimeout(el._timer);
-      el._timer = setTimeout(() => { el.style.display = "none"; }, 3600);
+      el._timer = setTimeout(() => { el.style.display = "none"; }, 3500);
     }
 
-    function authHeaders() {
+    function authHeaders(isJson = true) {
       const token = localStorage.getItem("ustc_paper_token") || "";
-      const headers = { "Content-Type": "application/json" };
-      if (token) headers["Authorization"] = `Bearer ${token}`;
-      return headers;
+      const h = isJson ? { "Content-Type": "application/json" } : {};
+      if (token) h["Authorization"] = `Bearer ${token}`;
+      return h;
     }
 
     async function apiFetch(url, options = {}) {
-      const resp = await fetch(url, { ...options, headers: { ...authHeaders(), ...(options.headers || {}) } });
+      const isForm = options.body instanceof FormData;
+      const resp = await fetch(url, { ...options, headers: { ...authHeaders(!isForm), ...(options.headers || {}) } });
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({ detail: resp.statusText }));
         throw new Error(err.detail || `HTTP ${resp.status}`);
       }
-      return resp.json();
+      const ctype = resp.headers.get("content-type") || "";
+      return ctype.includes("application/json") ? resp.json() : resp.text();
     }
 
-    function escapeHtml(str) {
-      return (str || "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+    function escapeHtml(s) {
+      return (s || "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
     }
 
-    function renderSimpleMarkdown(md) {
-      const escaped = escapeHtml(md);
-      return escaped
+    function renderMdHtml(md) {
+      return escapeHtml(md)
         .replace(/^### (.+)$/gm, "<h3>$1</h3>")
         .replace(/^## (.+)$/gm, "<h2>$1</h2>")
         .replace(/^# (.+)$/gm, "<h1>$1</h1>")
@@ -407,23 +471,38 @@
         .replace(/\n\n+/g, "<br><br>");
     }
 
-    async function loadStatsAndSettings() {
+    async function loadGlobals() {
       try {
-        const [s, cfg] = await Promise.all([apiFetch("/api/stats"), apiFetch("/api/settings")]);
+        const [s, cfg, cols] = await Promise.all([
+          apiFetch("/api/stats"),
+          apiFetch("/api/settings"),
+          apiFetch("/api/collections"),
+        ]);
         $("stat-total").textContent = s.total_papers;
         $("stat-pdfs").textContent = s.downloaded_pdfs;
-        $("stat-quota").textContent = `${s.today_downloads} / ${s.daily_limit}`;
+        $("stat-quota").textContent = `${s.today_downloads}/${s.daily_limit}`;
         const badge = $("session-badge");
-        if (cfg.has_ustc_session) {
-          badge.textContent = "校内会话：已缓存";
-          badge.className = "pill green";
-        } else {
-          badge.textContent = "校内会话：未登录";
-          badge.className = "pill amber";
-        }
+        badge.textContent = cfg.has_ustc_session ? "校内会话：已缓存" : "校内会话：未登录";
+        badge.className = cfg.has_ustc_session ? "pill green" : "pill amber";
+        state.collections = cols || [];
+        renderCollections();
       } catch (e) {
-        console.warn("Status load failed:", e);
+        console.warn(e);
       }
+    }
+
+    function renderCollections() {
+      const box = $("collection-list");
+      box.innerHTML = state.collections.length
+        ? state.collections.map((c) => `
+            <button class="nav-item ${state.view === "collection" && state.activeCollectionId === c.id ? "active" : ""}" data-col="${c.id}">
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(c.name)}</span>
+              <span class="pill muted">${c.paper_count}</span>
+            </button>`).join("")
+        : `<div style="font-size:12px;color:var(--text-muted);padding:4px 8px;">暂无专题，点击右上角新建</div>`;
+
+      const sel = $("edit-collection");
+      sel.innerHTML = `<option value="">未分组</option>` + state.collections.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("");
     }
 
     function updateBatchBar() {
@@ -435,38 +514,43 @@
     function renderPapers() {
       const list = $("paper-list");
       if (!state.papers.length) {
-        list.innerHTML = `<div class="card empty">没有找到匹配的论文。</div>`;
+        list.innerHTML = `<div class="card empty">当前视图暂无文献。</div>`;
         updateBatchBar();
         return;
       }
       list.innerHTML = state.papers.map((p) => {
         const checked = state.selected.has(p.paper_id) ? "checked" : "";
-        const selectedCls = state.selected.has(p.paper_id) ? "selected" : "";
-        const authors = (p.authors || []).slice(0, 4).join(", ") + ((p.authors || []).length > 4 ? " 等" : "");
+        const activeCls = state.activePaperId === p.paper_id ? "active-paper" : "";
+        const authors = (p.authors || []).slice(0, 3).join(", ") + ((p.authors || []).length > 3 ? " 等" : "");
         const badges = [];
+        if (p.publisher && p.publisher !== "Other") badges.push(`<span class="pill purple">${escapeHtml(p.publisher)}</span>`);
         if (p.local_pdf_path) badges.push(`<span class="pill green">已下载</span>`);
         else if (p.oa_pdf_url) badges.push(`<span class="pill">OA 可直下</span>`);
         else badges.push(`<span class="pill amber">需校内权限</span>`);
+        if (p.reading_status && p.reading_status !== "unread") badges.push(`<span class="pill muted">${STATUS_LABELS[p.reading_status] || p.reading_status}</span>`);
         if (p.cited_by_count > 0) badges.push(`<span class="pill muted">被引 ${p.cited_by_count}</span>`);
+        (p.tags || []).slice(0, 3).forEach((t) => badges.push(`<span class="pill muted">#${escapeHtml(t)}</span>`));
 
         return `
-          <article class="paper-item ${selectedCls}" data-id="${escapeHtml(p.paper_id)}">
-            <input type="checkbox" class="paper-check" data-id="${escapeHtml(p.paper_id)}" ${checked} style="margin-top:4px;" />
+          <article class="paper-item ${activeCls}" data-id="${escapeHtml(p.paper_id)}">
+            <input type="checkbox" class="paper-check" data-id="${escapeHtml(p.paper_id)}" ${checked} style="margin-top:3px;" />
             <div class="paper-body">
-              <h3 class="paper-title">${escapeHtml(p.title)}</h3>
+              <div class="paper-title">
+                <button class="star-btn ${p.starred ? "on" : ""}" data-action="star" data-id="${escapeHtml(p.paper_id)}" title="星标收藏">★</button>
+                <span style="cursor:pointer;" data-action="select" data-id="${escapeHtml(p.paper_id)}">${escapeHtml(p.title)}</span>
+              </div>
               <div class="paper-meta">
                 ${badges.join("")}
                 <span>${escapeHtml(authors || "未知作者")}</span>
                 ${p.year ? `<span>· ${p.year}</span>` : ""}
                 ${p.venue ? `<span>· ${escapeHtml(p.venue)}</span>` : ""}
-                ${p.doi ? `<span>· DOI: ${escapeHtml(p.doi)}</span>` : ""}
               </div>
-              ${p.abstract ? `<p class="paper-abstract" onclick="this.classList.toggle('expanded')" title="点击展开/收起摘要">${escapeHtml(p.abstract)}</p>` : ""}
+              ${p.abstract ? `<p class="paper-abstract" onclick="this.classList.toggle('expanded')">${escapeHtml(p.abstract)}</p>` : ""}
               <div class="paper-actions">
-                <button class="btn sm primary" data-action="download" data-id="${escapeHtml(p.paper_id)}">${p.local_pdf_path ? "重新检查" : "下载 PDF"}</button>
-                <button class="btn sm" data-action="open-pdf" data-id="${escapeHtml(p.paper_id)}" ${p.local_pdf_path ? "" : "disabled"}>打开 PDF</button>
-                <button class="btn sm" data-action="preview" data-id="${escapeHtml(p.paper_id)}" ${p.local_md_path ? "" : "disabled"}>预览 Markdown</button>
-                <button class="btn sm" data-action="bibtex" data-id="${escapeHtml(p.paper_id)}">复制 BibTeX</button>
+                <button class="btn xs primary" data-action="download" data-id="${escapeHtml(p.paper_id)}">${p.local_pdf_path ? "已入库" : "下载 PDF"}</button>
+                <button class="btn xs" data-action="select" data-id="${escapeHtml(p.paper_id)}">阅读与笔记</button>
+                <button class="btn xs" data-action="open-pdf" data-id="${escapeHtml(p.paper_id)}" ${p.local_pdf_path ? "" : "disabled"}>外部打开</button>
+                <button class="btn xs" data-action="bibtex" data-id="${escapeHtml(p.paper_id)}">BibTeX</button>
               </div>
             </div>
           </article>
@@ -475,81 +559,137 @@
       updateBatchBar();
     }
 
-    async function runSearch(e) {
+    async function loadCurrentView(e) {
       if (e) e.preventDefault();
-      const query = $("query-input").value.trim();
+      const q = $("query-input").value.trim();
       const btn = $("btn-search");
       btn.disabled = true;
-      btn.textContent = "检索中...";
+      btn.textContent = "加载中...";
       try {
-        if (state.mode === "online") {
-          if (!query) { showToast("请输入检索关键词或 DOI"); return; }
+        if (state.view === "online") {
+          if (!q) { showToast("请输入关键词、DOI 或 arXiv ID"); return; }
           const sources = [];
           if ($("src-openalex").checked) sources.push("openalex");
+          if ($("src-s2").checked) sources.push("semantic_scholar");
+          if ($("src-crossref").checked) sources.push("crossref");
           if ($("src-arxiv").checked) sources.push("arxiv");
-          if (!sources.length) { showToast("请至少选择一个检索源"); return; }
-          const payload = { query, limit: parseInt($("limit-input").value || "10", 10), sources };
+          if (!sources.length) { showToast("请至少选择一个检索引擎"); return; }
+          const payload = {
+            query: q,
+            limit: parseInt($("limit-input").value || "15", 10),
+            sources,
+            sort_by: $("sort-select").value,
+            oa_only: $("oa-only").checked,
+            publisher: $("pub-filter").value === "ALL" ? null : $("pub-filter").value,
+          };
           if ($("year-from").value) payload.year_from = parseInt($("year-from").value, 10);
           if ($("year-to").value) payload.year_to = parseInt($("year-to").value, 10);
           const res = await apiFetch("/api/search", { method: "POST", body: JSON.stringify(payload) });
           state.papers = res.papers || [];
         } else {
-          const params = new URLSearchParams({ limit: "30" });
-          if (query) params.set("q", query);
+          const params = new URLSearchParams({ limit: "100" });
+          if (q) params.set("q", q);
+          if (state.view === "starred") params.set("starred", "true");
+          if (state.view === "reading") params.set("reading_status", "reading");
+          if (state.view === "read") params.set("reading_status", "read");
+          if (state.view === "collection" && state.activeCollectionId) params.set("collection_id", String(state.activeCollectionId));
           state.papers = await apiFetch(`/api/papers?${params.toString()}`);
         }
         state.selected.clear();
         renderPapers();
-        
-    async function openLocalPdf(paperId) {
-      try {
-        const res = await apiFetch(`/api/papers/${encodeURIComponent(paperId)}/open-pdf`, { method: "POST" });
-        showToast(`已打开：${res.path}`);
+        loadGlobals();
       } catch (err) {
-        showToast(`打开失败：${err.message}`);
-      }
-    }
-
-    $("btn-open-folder").addEventListener("click", async () => {
-      try {
-        const res = await apiFetch("/api/open-folder", { method: "POST" });
-        showToast(`已打开下载目录：${res.path}`);
-      } catch (err) {
-        showToast(`打开目录失败：${err.message}`);
-      }
-    });
-
-    loadStatsAndSettings();
-      } catch (err) {
-        showToast(`检索失败：${err.message}`);
+        showToast(`查询失败：${err.message}`);
       } finally {
         btn.disabled = false;
         btn.textContent = "检索";
       }
     }
 
+    async function selectPaper(paperId) {
+      const p = state.papers.find((x) => x.paper_id === paperId);
+      if (!p) return;
+      state.activePaperId = p.paper_id;
+      $("active-title").textContent = p.title;
+      $("active-sub").textContent = `${p.publisher || "Other"} · ${p.year || "-"} · ${p.doi || p.paper_id}`;
+      $("btn-note-template").disabled = false;
+      $("btn-note-save").disabled = false;
+      $("btn-note-copy").disabled = false;
+      $("btn-meta-save").disabled = false;
+      $("btn-paper-delete").disabled = false;
+      $("btn-open-ext-pdf").disabled = !p.local_pdf_path;
+
+      // Populate metadata editor
+      $("edit-title").value = p.title || "";
+      $("edit-year").value = p.year || "";
+      $("edit-venue").value = p.venue || "";
+      $("edit-publisher").value = p.publisher || "Other";
+      $("edit-status").value = p.reading_status || "unread";
+      $("edit-collection").value = p.collection_id ? String(p.collection_id) : "";
+      $("edit-tags").value = (p.tags || []).join(", ");
+
+      // Load note
+      try {
+        const noteRes = await apiFetch(`/api/papers/${encodeURIComponent(p.paper_id)}/note`);
+        $("note-textarea").value = noteRes.content || "";
+      } catch (_) {
+        $("note-textarea").value = "";
+      }
+
+      // Load built-in PDF iframe
+      if (p.local_pdf_path) {
+        $("pdf-status-text").textContent = "正在渲染本地原版 PDF";
+        $("pdf-iframe").src = `/api/papers/${encodeURIComponent(p.paper_id)}/pdf`;
+      } else {
+        $("pdf-status-text").textContent = "该论文尚未下载 PDF，请先点击「下载 PDF」";
+        $("pdf-iframe").src = "about:blank";
+      }
+
+      // Load parsed Markdown if available
+      if (p.local_md_path) {
+        loadMdPages(p.paper_id, 1);
+      } else {
+        $("md-content").innerHTML = `<div class="empty">下载 PDF 后将自动解析为分页 Markdown。</div>`;
+        $("btn-prev-pages").disabled = true;
+        $("btn-next-pages").disabled = true;
+        $("btn-copy-md").disabled = true;
+      }
+      renderPapers();
+    }
+
+    async function loadMdPages(paperId, startPage) {
+      const endPage = startPage + 2;
+      try {
+        const res = await apiFetch(`/api/papers/${encodeURIComponent(paperId)}/markdown?start_page=${startPage}&end_page=${endPage}`);
+        state.mdStart = startPage;
+        state.mdRaw = res.content || "";
+        $("md-page-label").textContent = `第 ${startPage}–${endPage} 页`;
+        $("md-content").innerHTML = renderMdHtml(state.mdRaw);
+        $("btn-prev-pages").disabled = startPage <= 1;
+        $("btn-next-pages").disabled = false;
+        $("btn-copy-md").disabled = !state.mdRaw;
+      } catch (err) {
+        $("md-content").innerHTML = `<div class="empty">${escapeHtml(err.message)}</div>`;
+      }
+    }
+
     async function triggerDownload(paperIds, confirmBatch = false) {
       if (!paperIds.length) return;
-      showToast(`正在处理 ${paperIds.length} 篇论文下载（串行限流保护中）...`);
+      showToast(`正在处理 ${paperIds.length} 篇论文下载...`);
       try {
         const res = await apiFetch("/api/download", {
           method: "POST",
-          body: JSON.stringify({
-            paper_ids: paperIds,
-            allow_ustc_bridge: $("allow-bridge").checked,
-            confirm_batch: confirmBatch,
-          }),
+          body: JSON.stringify({ paper_ids: paperIds, allow_ustc_bridge: $("allow-bridge").checked, confirm_batch: confirmBatch }),
         });
-        const needConfirm = res.results.some((r) => r.status === "needs_confirmation");
-        if (needConfirm) {
+        if (res.results.some((r) => r.status === "needs_confirmation")) {
           state.pendingBatchIds = paperIds;
           $("confirm-text").textContent = res.results[0].message;
           $("confirm-modal").style.display = "flex";
           return;
         }
         const okCount = res.results.filter((r) => ["downloaded_oa", "downloaded_ustc_bridge", "already_exists"].includes(r.status)).length;
-        const failMsgs = res.results.filter((r) => r.status === "failed" || r.status === "quota_exceeded").map((r) => r.message);
-        showToast(`完成：${okCount}/${res.results.length} 篇可用。${failMsgs[0] || ""}`);
+        const firstFail = res.results.find((r) => r.status === "failed" || r.status === "quota_exceeded");
+        showToast(`完成：${okCount}/${res.results.length} 篇可用。${firstFail ? firstFail.message : ""}`);
         for (const r of res.results) {
           const item = state.papers.find((p) => p.paper_id === r.paper_id);
           if (item && r.local_pdf_path) {
@@ -558,80 +698,55 @@
           }
         }
         renderPapers();
-        
-    async function openLocalPdf(paperId) {
-      try {
-        const res = await apiFetch(`/api/papers/${encodeURIComponent(paperId)}/open-pdf`, { method: "POST" });
-        showToast(`已打开：${res.path}`);
+        if (state.activePaperId && paperIds.includes(state.activePaperId)) selectPaper(state.activePaperId);
+        loadGlobals();
       } catch (err) {
-        showToast(`打开失败：${err.message}`);
+        showToast(`下载失败：${err.message}`);
       }
     }
 
-    $("btn-open-folder").addEventListener("click", async () => {
-      try {
-        const res = await apiFetch("/api/open-folder", { method: "POST" });
-        showToast(`已打开下载目录：${res.path}`);
-      } catch (err) {
-        showToast(`打开目录失败：${err.message}`);
-      }
-    });
-
-    loadStatsAndSettings();
-      } catch (err) {
-        showToast(`下载请求出错：${err.message}`);
-      }
-    }
-
-    async function loadMarkdownPreview(paperId, startPage = 1) {
-      const endPage = startPage + 2;
-      const paper = state.papers.find((p) => p.paper_id === paperId);
-      $("preview-title").textContent = paper ? paper.title : paperId;
-      $("preview-sub").textContent = `正在加载第 ${startPage}–${endPage} 页...`;
-      try {
-        const res = await apiFetch(`/api/papers/${encodeURIComponent(paperId)}/markdown?start_page=${startPage}&end_page=${endPage}`);
-        state.previewPaperId = paperId;
-        state.previewStart = startPage;
-        state.previewRaw = res.content || "";
-        $("preview-sub").textContent = `当前显示第 ${startPage}–${endPage} 页`;
-        $("preview-content").innerHTML = renderSimpleMarkdown(state.previewRaw);
-        $("btn-prev-pages").disabled = startPage <= 1;
-        $("btn-next-pages").disabled = false;
-        $("btn-copy-md").disabled = !state.previewRaw;
-      } catch (err) {
-        $("preview-sub").textContent = "加载失败";
-        $("preview-content").innerHTML = `<div class="empty">${escapeHtml(err.message)}</div>`;
-      }
-    }
-
-    async function copyBibtex(paperId) {
-      try {
-        const res = await apiFetch(`/api/papers/${encodeURIComponent(paperId)}/bibtex`);
-        await navigator.clipboard.writeText(res.bibtex);
-        showToast("已复制 BibTeX 到剪贴板");
-      } catch (err) {
-        showToast(`复制失败：${err.message}`);
-      }
-    }
-
-    // Event bindings
-    $("search-form").addEventListener("submit", runSearch);
-    document.querySelectorAll(".tab-btn").forEach((btn) => {
+    // Sidebar navigation
+    document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".nav-item").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
-        state.mode = btn.dataset.mode;
-        $("online-filters").style.display = state.mode === "online" ? "flex" : "none";
-        if (state.mode === "local") runSearch();
+        state.view = btn.dataset.view;
+        state.activeCollectionId = null;
+        $("online-filters").style.display = state.view === "online" ? "flex" : "none";
+        if (state.view !== "online") loadCurrentView();
       });
     });
 
+    $("collection-list").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-col]");
+      if (!btn) return;
+      document.querySelectorAll(".nav-item").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.view = "collection";
+      state.activeCollectionId = parseInt(btn.dataset.col, 10);
+      $("online-filters").style.display = "none";
+      loadCurrentView();
+    });
+
+    // Right pane tabs
+    document.querySelectorAll(".pane-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".pane-tab").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.activePane = btn.dataset.pane;
+        ["note", "pdf", "md", "meta"].forEach((k) => {
+          $(`pane-${k}`).style.display = k === state.activePane ? "flex" : "none";
+        });
+      });
+    });
+
+    // Search, selection & paper actions
+    $("search-form").addEventListener("submit", loadCurrentView);
     $("select-all").addEventListener("change", (e) => {
       state.selected.clear();
       if (e.target.checked) state.papers.forEach((p) => state.selected.add(p.paper_id));
       renderPapers();
     });
-
     $("paper-list").addEventListener("change", (e) => {
       if (!e.target.classList.contains("paper-check")) return;
       const id = e.target.dataset.id;
@@ -639,143 +754,200 @@
       else state.selected.delete(id);
       renderPapers();
     });
-
-    $("paper-list").addEventListener("click", (e) => {
-      const btn = e.target.closest("button[data-action]");
-      if (!btn) return;
-      const { action, id } = btn.dataset;
+    $("paper-list").addEventListener("click", async (e) => {
+      const el = e.target.closest("[data-action]");
+      if (!el) return;
+      const { action, id } = el.dataset;
+      if (action === "select") selectPaper(id);
       if (action === "download") triggerDownload([id], false);
-      if (action === "open-pdf") openLocalPdf(id);
-      if (action === "preview") loadMarkdownPreview(id, 1);
-      if (action === "bibtex") copyBibtex(id);
+      if (action === "open-pdf") {
+        try {
+          const res = await apiFetch(`/api/papers/${encodeURIComponent(id)}/open-pdf`, { method: "POST" });
+          showToast(`已打开：${res.path}`);
+        } catch (err) { showToast(err.message); }
+      }
+      if (action === "bibtex") {
+        try {
+          const res = await apiFetch(`/api/papers/${encodeURIComponent(id)}/bibtex`);
+          await navigator.clipboard.writeText(res.bibtex);
+          showToast("已复制 BibTeX");
+        } catch (err) { showToast(err.message); }
+      }
+      if (action === "star") {
+        const p = state.papers.find((x) => x.paper_id === id);
+        if (!p) return;
+        const updated = await apiFetch(`/api/papers/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ starred: !p.starred }),
+        });
+        Object.assign(p, updated);
+        renderPapers();
+      }
     });
 
+    // Notes & Metadata actions
+    $("btn-note-template").addEventListener("click", () => {
+      const p = state.papers.find((x) => x.paper_id === state.activePaperId);
+      const tpl = `# ${p ? p.title : "论文精读笔记"}\n\n## 1. 研究问题与动机\n- \n\n## 2. 核心方法与创新点\n- \n\n## 3. 实验结论与关键指标\n- \n\n## 4. 局限性与个人启发\n- \n`;
+      $("note-textarea").value = $("note-textarea").value.trim() ? ($("note-textarea").value + "\n\n" + tpl) : tpl;
+    });
+    $("btn-note-save").addEventListener("click", async () => {
+      if (!state.activePaperId) return;
+      try {
+        const res = await apiFetch(`/api/papers/${encodeURIComponent(state.activePaperId)}/note`, {
+          method: "PUT",
+          body: JSON.stringify({ content: $("note-textarea").value, append: false }),
+        });
+        showToast(`笔记已同步到：${res.note_path}`);
+      } catch (err) { showToast(`保存失败：${err.message}`); }
+    });
+    $("btn-note-copy").addEventListener("click", async () => {
+      await navigator.clipboard.writeText($("note-textarea").value);
+      showToast("已复制笔记内容");
+    });
+
+    $("btn-meta-save").addEventListener("click", async () => {
+      if (!state.activePaperId) return;
+      const colVal = $("edit-collection").value;
+      const payload = {
+        title: $("edit-title").value.trim(),
+        year: $("edit-year").value ? parseInt($("edit-year").value, 10) : null,
+        venue: $("edit-venue").value.trim() || null,
+        publisher: $("edit-publisher").value.trim() || "Other",
+        reading_status: $("edit-status").value,
+        tags: $("edit-tags").value.split(",").map((s) => s.trim()).filter(Boolean),
+        collection_id: colVal ? parseInt(colVal, 10) : null,
+        clear_collection: !colVal,
+      };
+      try {
+        const updated = await apiFetch(`/api/papers/${encodeURIComponent(state.activePaperId)}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+        const idx = state.papers.findIndex((x) => x.paper_id === state.activePaperId);
+        if (idx >= 0) state.papers[idx] = updated;
+        renderPapers();
+        loadGlobals();
+        showToast("元数据已保存");
+      } catch (err) { showToast(`保存失败：${err.message}`); }
+    });
+
+    $("btn-paper-delete").addEventListener("click", async () => {
+      if (!state.activePaperId) return;
+      try {
+        await apiFetch(`/api/papers/${encodeURIComponent(state.activePaperId)}`, { method: "DELETE" });
+        state.papers = state.papers.filter((x) => x.paper_id !== state.activePaperId);
+        state.activePaperId = null;
+        renderPapers();
+        loadGlobals();
+        showToast("已从本地文献库移除");
+      } catch (err) { showToast(err.message); }
+    });
+
+    $("btn-open-ext-pdf").addEventListener("click", async () => {
+      if (!state.activePaperId) return;
+      try {
+        const res = await apiFetch(`/api/papers/${encodeURIComponent(state.activePaperId)}/open-pdf`, { method: "POST" });
+        showToast(`已打开：${res.path}`);
+      } catch (err) { showToast(err.message); }
+    });
+
+    // Collections & Local PDF Import & Export BibTeX
+    $("btn-new-col").addEventListener("click", () => { $("new-col-name").value = ""; $("col-modal").style.display = "flex"; });
+    $("btn-col-cancel").addEventListener("click", () => { $("col-modal").style.display = "none"; });
+    $("btn-col-save").addEventListener("click", async () => {
+      const name = $("new-col-name").value.trim();
+      if (!name) return;
+      try {
+        await apiFetch("/api/collections", { method: "POST", body: JSON.stringify({ name }) });
+        $("col-modal").style.display = "none";
+        showToast(`已创建专题：${name}`);
+        loadGlobals();
+      } catch (err) { showToast(err.message); }
+    });
+
+    $("btn-import-pdf").addEventListener("click", () => $("pdf-upload-input").click());
+    $("pdf-upload-input").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const fd = new FormData();
+      fd.append("file", file);
+      if (state.activeCollectionId) fd.append("collection_id", String(state.activeCollectionId));
+      try {
+        const paper = await apiFetch("/api/import/pdf", { method: "POST", body: fd });
+        showToast(`已导入并解析：${paper.title}`);
+        state.papers.unshift(paper);
+        renderPapers();
+        selectPaper(paper.paper_id);
+        loadGlobals();
+      } catch (err) { showToast(`导入失败：${err.message}`); }
+      e.target.value = "";
+    });
+
+    $("btn-export-bib").addEventListener("click", async () => {
+      const q = state.activeCollectionId ? `?collection_id=${state.activeCollectionId}` : "";
+      try {
+        const bib = await apiFetch(`/api/export/bibtex${q}`);
+        await navigator.clipboard.writeText(bib);
+        showToast("已复制全部 BibTeX 到剪贴板");
+      } catch (err) { showToast(err.message); }
+    });
+
+    // Batch download, MD pagination, Header modals
     $("btn-batch-download").addEventListener("click", () => triggerDownload(Array.from(state.selected), false));
-    $("btn-confirm-cancel").addEventListener("click", () => { $("confirm-modal").style.display = "none"; state.pendingBatchIds = null; });
+    $("btn-confirm-cancel").addEventListener("click", () => { $("confirm-modal").style.display = "none"; });
     $("btn-confirm-ok").addEventListener("click", () => {
       $("confirm-modal").style.display = "none";
       if (state.pendingBatchIds) triggerDownload(state.pendingBatchIds, true);
       state.pendingBatchIds = null;
     });
+    $("btn-prev-pages").addEventListener("click", () => { if (state.activePaperId && state.mdStart > 1) loadMdPages(state.activePaperId, Math.max(1, state.mdStart - 3)); });
+    $("btn-next-pages").addEventListener("click", () => { if (state.activePaperId) loadMdPages(state.activePaperId, state.mdStart + 3); });
+    $("btn-copy-md").addEventListener("click", async () => { await navigator.clipboard.writeText(state.mdRaw); showToast("已复制当前页正文"); });
 
-    $("btn-prev-pages").addEventListener("click", () => {
-      if (state.previewPaperId && state.previewStart > 1) {
-        loadMarkdownPreview(state.previewPaperId, Math.max(1, state.previewStart - 3));
-      }
+    $("btn-open-folder").addEventListener("click", async () => {
+      try { const res = await apiFetch("/api/open-folder", { method: "POST" }); showToast(`已打开：${res.path}`); } catch (e) { showToast(e.message); }
     });
-    $("btn-next-pages").addEventListener("click", () => {
-      if (state.previewPaperId) loadMarkdownPreview(state.previewPaperId, state.previewStart + 3);
-    });
-    $("btn-copy-md").addEventListener("click", async () => {
-      if (!state.previewRaw) return;
-      await navigator.clipboard.writeText(state.previewRaw);
-      showToast("已复制当前页 Markdown");
-    });
-
-    // 1-click USTC login
     $("btn-ustc-login").addEventListener("click", async () => {
-      try {
-        const res = await apiFetch("/api/auth/login", { method: "POST" });
-        showToast(res.message);
-      } catch (err) {
-        showToast(`启动登录窗口失败：${err.message}`);
-      }
+      try { const res = await apiFetch("/api/auth/login", { method: "POST" }); showToast(res.message); } catch (e) { showToast(e.message); }
     });
-
-    // Settings modal
     $("btn-settings").addEventListener("click", async () => {
-      try {
-        const cfg = await apiFetch("/api/settings");
-        $("set-email").value = cfg.unpaywall_email || "";
-        $("set-pdf-dir").value = cfg.custom_pdf_dir || cfg.pdf_dir || "";
-        $("set-daily-limit").value = cfg.daily_download_limit || 50;
-        $("set-batch-threshold").value = cfg.batch_confirm_threshold || 3;
-        $("set-token").value = localStorage.getItem("ustc_paper_token") || "";
-        $("settings-modal").style.display = "flex";
-      } catch (err) {
-        showToast(`读取设置失败：${err.message}`);
-      }
+      const cfg = await apiFetch("/api/settings");
+      $("set-email").value = cfg.unpaywall_email || "";
+      $("set-pdf-dir").value = cfg.custom_pdf_dir || cfg.pdf_dir || "";
+      $("set-daily-limit").value = cfg.daily_download_limit || 50;
+      $("set-batch-threshold").value = cfg.batch_confirm_threshold || 3;
+      $("set-token").value = localStorage.getItem("ustc_paper_token") || "";
+      $("settings-modal").style.display = "flex";
     });
     $("btn-settings-cancel").addEventListener("click", () => { $("settings-modal").style.display = "none"; });
     $("btn-settings-save").addEventListener("click", async () => {
       const tokenVal = $("set-token").value.trim();
       localStorage.setItem("ustc_paper_token", tokenVal);
-      try {
-        await apiFetch("/api/settings", {
-          method: "POST",
-          body: JSON.stringify({
-            unpaywall_email: $("set-email").value.trim(),
-            daily_download_limit: parseInt($("set-daily-limit").value || "50", 10),
-            batch_confirm_threshold: parseInt($("set-batch-threshold").value || "3", 10),
-            custom_pdf_dir: $("set-pdf-dir").value.trim(),
-            api_token: tokenVal,
-          }),
-        });
-        $("settings-modal").style.display = "none";
-        showToast("设置已保存并立即生效");
-        
-    async function openLocalPdf(paperId) {
-      try {
-        const res = await apiFetch(`/api/papers/${encodeURIComponent(paperId)}/open-pdf`, { method: "POST" });
-        showToast(`已打开：${res.path}`);
-      } catch (err) {
-        showToast(`打开失败：${err.message}`);
-      }
-    }
-
-    $("btn-open-folder").addEventListener("click", async () => {
-      try {
-        const res = await apiFetch("/api/open-folder", { method: "POST" });
-        showToast(`已打开下载目录：${res.path}`);
-      } catch (err) {
-        showToast(`打开目录失败：${err.message}`);
-      }
+      await apiFetch("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({
+          unpaywall_email: $("set-email").value.trim(),
+          custom_pdf_dir: $("set-pdf-dir").value.trim(),
+          daily_download_limit: parseInt($("set-daily-limit").value || "50", 10),
+          batch_confirm_threshold: parseInt($("set-batch-threshold").value || "3", 10),
+          api_token: tokenVal,
+        }),
+      });
+      $("settings-modal").style.display = "none";
+      showToast("设置已保存");
+      loadGlobals();
     });
-
-    loadStatsAndSettings();
-      } catch (err) {
-        showToast(`保存失败：${err.message}`);
-      }
-    });
-
-    // MCP 1-click config modal
     $("btn-mcp").addEventListener("click", async () => {
-      try {
-        const cfg = await apiFetch("/api/mcp-config");
-        state.mcpJsonText = JSON.stringify(cfg, null, 2);
-        $("mcp-json-box").textContent = state.mcpJsonText;
-        $("mcp-modal").style.display = "flex";
-      } catch (err) {
-        showToast(`获取 MCP 配置失败：${err.message}`);
-      }
+      const cfg = await apiFetch("/api/mcp-config");
+      state.mcpJsonText = JSON.stringify(cfg, null, 2);
+      $("mcp-json-box").textContent = state.mcpJsonText;
+      $("mcp-modal").style.display = "flex";
     });
     $("btn-mcp-close").addEventListener("click", () => { $("mcp-modal").style.display = "none"; });
-    $("btn-mcp-copy").addEventListener("click", async () => {
-      if (!state.mcpJsonText) return;
-      await navigator.clipboard.writeText(state.mcpJsonText);
-      showToast("已复制 MCP 配置，直接粘贴到 Claude Desktop / Cursor 即可");
-    });
+    $("btn-mcp-copy").addEventListener("click", async () => { await navigator.clipboard.writeText(state.mcpJsonText); showToast("已复制 MCP 配置"); });
 
-    
-    async function openLocalPdf(paperId) {
-      try {
-        const res = await apiFetch(`/api/papers/${encodeURIComponent(paperId)}/open-pdf`, { method: "POST" });
-        showToast(`已打开：${res.path}`);
-      } catch (err) {
-        showToast(`打开失败：${err.message}`);
-      }
-    }
-
-    $("btn-open-folder").addEventListener("click", async () => {
-      try {
-        const res = await apiFetch("/api/open-folder", { method: "POST" });
-        showToast(`已打开下载目录：${res.path}`);
-      } catch (err) {
-        showToast(`打开目录失败：${err.message}`);
-      }
-    });
-
-    loadStatsAndSettings();
+    loadGlobals();
   </script>
 </body>
 </html>

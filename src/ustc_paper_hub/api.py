@@ -1,8 +1,10 @@
-"""Local FastAPI REST service & Web UI (bound to 127.0.0.1 by default)."""
+"""Local FastAPI REST service & Closed-Loop Research Workstation API (127.0.0.1 only)."""
 
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -10,21 +12,25 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import unquote
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from .config import Settings
 from .downloader import DownloadManager
 from .models import (
+    Collection,
+    CollectionCreate,
     DownloadBatchResponse,
     DownloadRequest,
     LibraryStats,
+    NoteUpdateRequest,
     Paper,
+    PaperUpdateRequest,
     SearchRequest,
     SearchResponse,
 )
-from .parser import paper_to_bibtex, read_markdown_pages
+from .parser import extract_pdf_to_markdown, paper_to_bibtex, read_markdown_pages
 from .search import AggregatedSearcher
 from .storage import LibraryStorage
 
@@ -86,8 +92,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     app = FastAPI(
         title="USTC Paper Hub Local API",
-        version="1.1.0",
-        description="Local-only paper search, OA/USTC Shibboleth download, Web UI, and AI tool API.",
+        version="2.0.0",
+        description="Local-only academic paper search, download, management, PDF reader, notes, and AI MCP bridge.",
     )
 
     def verify_token(authorization: Optional[str] = Header(default=None)) -> None:
@@ -106,6 +112,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    # --- Settings & OS helpers ---
     @app.get("/api/settings", dependencies=[Depends(verify_token)])
     def get_settings() -> dict:
         return {
@@ -114,6 +121,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             "batch_confirm_threshold": cfg.batch_confirm_threshold,
             "custom_pdf_dir": cfg.custom_pdf_dir,
             "pdf_dir": str(cfg.pdf_dir),
+            "notes_dir": str(cfg.notes_dir),
             "has_api_token": bool(cfg.api_token),
             "has_ustc_session": cfg.has_ustc_session(),
             "data_dir": str(cfg.data_dir),
@@ -155,6 +163,21 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             "message": "已弹出本机 Edge 打开 idp.ustc.edu.cn，登录成功后请关闭该浏览器窗口再点下载。",
         }
 
+    # --- Collections ---
+    @app.get("/api/collections", response_model=list[Collection], dependencies=[Depends(verify_token)])
+    def list_collections() -> list[Collection]:
+        return storage.list_collections()
+
+    @app.post("/api/collections", response_model=Collection, dependencies=[Depends(verify_token)])
+    def create_collection(req: CollectionCreate) -> Collection:
+        return storage.create_collection(req.name)
+
+    @app.delete("/api/collections/{collection_id}", dependencies=[Depends(verify_token)])
+    def delete_collection(collection_id: int) -> dict[str, str]:
+        storage.delete_collection(collection_id)
+        return {"status": "deleted"}
+
+    # --- Search & Library ---
     @app.post("/api/search", response_model=SearchResponse, dependencies=[Depends(verify_token)])
     async def search_papers(req: SearchRequest) -> SearchResponse:
         res = await searcher.search(req)
@@ -164,12 +187,82 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     @app.get("/api/papers", response_model=list[Paper], dependencies=[Depends(verify_token)])
     def list_papers(
-        q: Optional[str] = Query(default=None, description="Optional FTS5 local query"),
-        limit: int = Query(default=20, ge=1, le=100),
+        q: Optional[str] = Query(default=None),
+        collection_id: Optional[int] = Query(default=None),
+        reading_status: Optional[str] = Query(default=None),
+        starred: Optional[bool] = Query(default=None),
+        tag: Optional[str] = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
     ) -> list[Paper]:
         if q:
             return storage.search_local(q, limit=limit)
-        return storage.list_papers(limit=limit)
+        return storage.list_papers(
+            limit=limit,
+            collection_id=collection_id,
+            reading_status=reading_status,
+            starred=starred,
+            tag=tag,
+        )
+
+    @app.post("/api/import/pdf", response_model=Paper, dependencies=[Depends(verify_token)])
+    async def import_local_pdf(
+        file: UploadFile = File(...),
+        collection_id: Optional[int] = Form(default=None),
+    ) -> Paper:
+        cfg.ensure_dirs()
+        raw = await file.read()
+        if not raw or not raw.startswith(b"%PDF"):
+            raise HTTPException(status_code=400, detail="请上传有效的 PDF 文件。")
+        sha256 = hashlib.sha256(raw).hexdigest()
+        orig_name = Path(file.filename or "imported.pdf").stem
+        safe_stem = re.sub(r"[^A-Za-z0-9_\u4e00-\u9fff-]+", "_", orig_name)[:80] or sha256[:12]
+        pdf_path = cfg.pdf_dir / f"{safe_stem}.pdf"
+        pdf_path.write_bytes(raw)
+
+        md_path = cfg.md_dir / f"{safe_stem}.md"
+        md_text = ""
+        try:
+            md_text = extract_pdf_to_markdown(pdf_path, md_path)
+        except Exception:
+            md_path = None
+
+        paper = Paper(
+            paper_id=f"local:{sha256[:16]}",
+            title=orig_name.replace("_", " ").strip() or "Imported PDF",
+            publisher="Local PDF",
+            source="local_import",
+            local_pdf_path=str(pdf_path),
+            local_md_path=str(md_path) if md_path else None,
+            sha256=sha256,
+            collection_id=collection_id,
+        )
+        storage.upsert_paper(paper, fulltext=md_text)
+        return storage.get_paper(paper.paper_id) or paper
+
+    @app.get("/api/export/bibtex", response_class=PlainTextResponse, dependencies=[Depends(verify_token)])
+    def export_collection_bibtex(collection_id: Optional[int] = Query(default=None)) -> str:
+        papers = storage.list_papers(limit=500, collection_id=collection_id)
+        return "\n".join(paper_to_bibtex(p) for p in papers)
+
+    @app.patch("/api/papers/{paper_id:path}", response_model=Paper, dependencies=[Depends(verify_token)])
+    def update_paper(paper_id: str, req: PaperUpdateRequest) -> Paper:
+        updated = storage.update_paper_meta(unquote(paper_id), req)
+        if not updated:
+            raise HTTPException(status_code=404, detail="Paper not found")
+        return updated
+
+    @app.delete("/api/papers/{paper_id:path}", dependencies=[Depends(verify_token)])
+    def delete_paper(paper_id: str) -> dict[str, str]:
+        if not storage.delete_paper(unquote(paper_id)):
+            raise HTTPException(status_code=404, detail="Paper not found")
+        return {"status": "deleted"}
+
+    @app.get("/api/papers/{paper_id:path}/pdf", dependencies=[Depends(verify_token)])
+    def serve_paper_pdf(paper_id: str) -> FileResponse:
+        paper = storage.get_paper(unquote(paper_id))
+        if not paper or not paper.local_pdf_path or not Path(paper.local_pdf_path).exists():
+            raise HTTPException(status_code=404, detail="本地 PDF 文件不存在，请先下载。")
+        return FileResponse(paper.local_pdf_path, media_type="application/pdf")
 
     @app.post("/api/papers/{paper_id:path}/open-pdf", dependencies=[Depends(verify_token)])
     def open_paper_pdf(paper_id: str) -> dict[str, str]:
@@ -178,6 +271,22 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="本地 PDF 文件不存在，请先下载。")
         open_path_in_os(Path(paper.local_pdf_path))
         return {"status": "opened", "path": paper.local_pdf_path}
+
+    @app.get("/api/papers/{paper_id:path}/note", dependencies=[Depends(verify_token)])
+    def get_note(paper_id: str) -> dict[str, Optional[str]]:
+        res = storage.get_note(unquote(paper_id))
+        if res is None:
+            raise HTTPException(status_code=404, detail="Paper not found")
+        content, note_path = res
+        return {"paper_id": unquote(paper_id), "content": content, "note_path": note_path}
+
+    @app.put("/api/papers/{paper_id:path}/note", dependencies=[Depends(verify_token)])
+    def save_note(paper_id: str, req: NoteUpdateRequest) -> dict[str, str]:
+        res = storage.save_note(unquote(paper_id), req.content, cfg.notes_dir, append=req.append)
+        if res is None:
+            raise HTTPException(status_code=404, detail="Paper not found")
+        content, note_path = res
+        return {"status": "saved", "content": content, "note_path": note_path}
 
     @app.get("/api/papers/{paper_id:path}/bibtex", dependencies=[Depends(verify_token)])
     def get_bibtex(paper_id: str) -> dict[str, str]:

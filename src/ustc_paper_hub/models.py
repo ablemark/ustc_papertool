@@ -1,7 +1,20 @@
-"""Data models for papers, search, downloads, and local library."""
+"""Data models for papers, collections, notes, search, downloads, and local library."""
 
 from typing import Literal, Optional
 from pydantic import BaseModel, Field
+
+ReadingStatus = Literal["unread", "reading", "read", "cited"]
+
+
+class Collection(BaseModel):
+    id: int
+    name: str
+    paper_count: int = 0
+    created_at: str = ""
+
+
+class CollectionCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
 
 
 class Paper(BaseModel):
@@ -12,26 +25,62 @@ class Paper(BaseModel):
     authors: list[str] = Field(default_factory=list)
     year: Optional[int] = None
     venue: Optional[str] = None
+    publisher: str = "Other"
     abstract: Optional[str] = None
     cited_by_count: int = 0
     oa_pdf_url: Optional[str] = None
     source: str = "openalex"
+    sources_hit: list[str] = Field(default_factory=list)
     local_pdf_path: Optional[str] = None
     local_md_path: Optional[str] = None
     sha256: Optional[str] = None
+    # v2.0 literature management fields
+    reading_status: ReadingStatus = "unread"
+    starred: bool = False
+    tags: list[str] = Field(default_factory=list)
+    collection_id: Optional[int] = None
+    note_path: Optional[str] = None
+
+
+class PaperUpdateRequest(BaseModel):
+    title: Optional[str] = None
+    authors: Optional[list[str]] = None
+    year: Optional[int] = None
+    venue: Optional[str] = None
+    publisher: Optional[str] = None
+    reading_status: Optional[ReadingStatus] = None
+    starred: Optional[bool] = None
+    tags: Optional[list[str]] = None
+    collection_id: Optional[int] = None
+    clear_collection: bool = False
+
+
+class NoteUpdateRequest(BaseModel):
+    content: str
+    append: bool = False
+
+
+SearchSource = Literal["openalex", "semantic_scholar", "crossref", "arxiv"]
+SortOption = Literal["relevance", "citations", "year"]
 
 
 class SearchRequest(BaseModel):
-    query: str = Field(..., min_length=1, description="Search keywords or DOI")
+    query: str = Field(..., min_length=1, description="Search keywords, DOI, or arXiv ID")
     year_from: Optional[int] = None
     year_to: Optional[int] = None
-    limit: int = Field(default=10, ge=1, le=50)
-    sources: list[Literal["openalex", "arxiv"]] = Field(default_factory=lambda: ["openalex", "arxiv"])
+    limit: int = Field(default=15, ge=1, le=50)
+    sources: list[SearchSource] = Field(
+        default_factory=lambda: ["openalex", "semantic_scholar", "crossref", "arxiv"]
+    )
+    sort_by: SortOption = "relevance"
+    oa_only: bool = False
+    publisher: Optional[str] = None
 
 
 class SearchResponse(BaseModel):
     query: str
     total: int
+    available_publishers: list[str] = Field(default_factory=list)
     papers: list[Paper]
 
 

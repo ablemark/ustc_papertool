@@ -227,3 +227,103 @@ class TestV11Fixes(unittest.TestCase):
         self.assertIn("/api/open-folder", html)
         self.assertIn("/open-pdf", html)
         self.assertIn("set-pdf-dir", html)
+
+
+class TestSearchEngineV12(unittest.TestCase):
+    def test_detect_publisher_by_doi_prefix(self) -> None:
+        from ustc_paper_hub.search import detect_publisher
+
+        self.assertEqual(detect_publisher(doi="10.1109/cvpr.2024.0001"), "IEEE Xplore")
+        self.assertEqual(detect_publisher(doi="10.1145/3581783.3612000"), "ACM DL")
+        self.assertEqual(detect_publisher(doi="10.1038/s41586-024-07421-0"), "Nature")
+        self.assertEqual(detect_publisher(doi="10.1016/j.artint.2024.104120"), "Elsevier")
+        self.assertEqual(detect_publisher(doi="10.1007/s11263-024-0001"), "Springer")
+        self.assertEqual(detect_publisher(arxiv_id="2212.09748"), "arXiv")
+
+    def test_composite_ranking_and_dedup_keeps_best_publisher_and_sources(self) -> None:
+        from ustc_paper_hub.models import SearchRequest
+        from ustc_paper_hub.search import deduplicate_papers, rank_papers
+
+        p_arxiv = Paper(
+            paper_id="arxiv:2212.09748",
+            arxiv_id="2212.09748",
+            title="Scalable Diffusion Models with Transformers",
+            publisher="arXiv",
+            oa_pdf_url="https://arxiv.org/pdf/2212.09748.pdf",
+            cited_by_count=5,
+            year=2022,
+            source="arxiv",
+            sources_hit=["arxiv"],
+        )
+        p_ieee = Paper(
+            paper_id="doi:10.1109/iccv51070.2023.00387",
+            doi="10.1109/iccv51070.2023.00387",
+            title="Scalable Diffusion Models with Transformers",
+            publisher="IEEE Xplore",
+            cited_by_count=2400,
+            year=2023,
+            source="openalex",
+            sources_hit=["openalex"],
+        )
+        p_other = Paper(
+            paper_id="doi:10.1000/unrelated",
+            doi="10.1000/unrelated",
+            title="Unrelated Topic",
+            publisher="Other",
+            cited_by_count=10,
+            year=2020,
+            source="crossref",
+            sources_hit=["crossref"],
+        )
+        merged = deduplicate_papers([p_arxiv, p_ieee, p_other])
+        self.assertEqual(len(merged), 2)
+        ranked = rank_papers(merged, SearchRequest(query="diffusion transformers", sort_by="relevance"))
+        self.assertEqual(ranked[0].publisher, "IEEE Xplore")
+        self.assertEqual(ranked[0].oa_pdf_url, "https://arxiv.org/pdf/2212.09748.pdf")
+        self.assertEqual(set(ranked[0].sources_hit), {"arxiv", "openalex"})
+
+
+class TestV20ClosedLoop(unittest.TestCase):
+    def test_collections_metadata_and_notes_sync(self) -> None:
+        from ustc_paper_hub.models import PaperUpdateRequest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            storage = LibraryStorage(tmp_path / "lib.db")
+            col = storage.create_collection("Diffusion Survey")
+            self.assertEqual(col.name, "Diffusion Survey")
+
+            p = Paper(
+                paper_id="doi:10.1109/cvpr.2024.0001",
+                doi="10.1109/cvpr.2024.0001",
+                title="Fast Latent Diffusion",
+                publisher="IEEE Xplore",
+            )
+            storage.upsert_paper(p)
+            updated = storage.update_paper_meta(
+                p.paper_id,
+                PaperUpdateRequest(
+                    reading_status="reading",
+                    starred=True,
+                    tags=["diffusion", "fast"],
+                    collection_id=col.id,
+                ),
+            )
+            self.assertIsNotNone(updated)
+            assert updated is not None
+            self.assertEqual(updated.reading_status, "reading")
+            self.assertTrue(updated.starred)
+            self.assertEqual(updated.collection_id, col.id)
+            self.assertEqual(updated.tags, ["diffusion", "fast"])
+
+            # Filter by collection & starred
+            in_col = storage.list_papers(collection_id=col.id, starred=True)
+            self.assertEqual(len(in_col), 1)
+
+            # Save note to local .md file and verify FTS5 indexes note content
+            saved = storage.save_note(p.paper_id, "## 核心创新\n引入蒸馏采样器加速 4 倍。", tmp_path / "notes")
+            self.assertIsNotNone(saved)
+            assert saved is not None
+            self.assertTrue(Path(saved[1]).exists())
+            found = storage.search_local("蒸馏采样器")
+            self.assertEqual(len(found), 1)
