@@ -4,7 +4,10 @@ a = Analysis(
     ['src/ustc_paper_hub/desktop.py'],
     pathex=['src'],
     binaries=[],
-    datas=[('src/ustc_paper_hub/static/index.html', 'ustc_paper_hub/static')],
+    datas=[
+        ('src/ustc_paper_hub/static/index.html', 'ustc_paper_hub/static'),
+        ('src/ustc_paper_hub/static/reader.html', 'ustc_paper_hub/static'),
+    ],
     hiddenimports=[
         'uvicorn.logging',
         'uvicorn.loops',
