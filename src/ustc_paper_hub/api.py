@@ -19,6 +19,9 @@ from pydantic import BaseModel, Field
 from .config import Settings
 from .downloader import DownloadManager
 from .models import (
+    Annotation,
+    AnnotationCreate,
+    AnnotationUpdate,
     Collection,
     CollectionCreate,
     DownloadBatchResponse,
@@ -52,13 +55,17 @@ def open_path_in_os(path: Path) -> None:
         subprocess.Popen(["xdg-open", str(path)])
 
 
-def resolve_static_index() -> Path:
+def resolve_static_file(filename: str) -> Path:
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
-        candidate = Path(meipass) / "ustc_paper_hub" / "static" / "index.html"
+        candidate = Path(meipass) / "ustc_paper_hub" / "static" / filename
         if candidate.exists():
             return candidate
-    return Path(__file__).resolve().parent / "static" / "index.html"
+    return Path(__file__).resolve().parent / "static" / filename
+
+
+def resolve_static_index() -> Path:
+    return resolve_static_file("index.html")
 
 
 def build_mcp_client_config(cfg: Settings) -> dict:
@@ -92,7 +99,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     app = FastAPI(
         title="USTC Paper Hub Local API",
-        version="2.0.0",
+        version="2.1.0",
         description="Local-only academic paper search, download, management, PDF reader, notes, and AI MCP bridge.",
     )
 
@@ -107,6 +114,13 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         if not static_index.exists():
             raise HTTPException(status_code=404, detail="Web UI asset missing")
         return FileResponse(static_index, media_type="text/html; charset=utf-8")
+
+    @app.get("/reader", include_in_schema=False)
+    def serve_reader() -> FileResponse:
+        reader_html = resolve_static_file("reader.html")
+        if not reader_html.exists():
+            raise HTTPException(status_code=404, detail="Reader UI asset missing")
+        return FileResponse(reader_html, media_type="text/html; charset=utf-8")
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -182,7 +196,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     async def search_papers(req: SearchRequest) -> SearchResponse:
         res = await searcher.search(req)
         for p in res.papers:
-            storage.upsert_paper(p)
+            storage.upsert_paper(p, in_library=False)
         return res
 
     @app.get("/api/papers", response_model=list[Paper], dependencies=[Depends(verify_token)])
@@ -192,17 +206,84 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         reading_status: Optional[str] = Query(default=None),
         starred: Optional[bool] = Query(default=None),
         tag: Optional[str] = Query(default=None),
-        limit: int = Query(default=50, ge=1, le=200),
+        downloaded_only: bool = Query(default=False),
+        limit: int = Query(default=100, ge=1, le=500),
     ) -> list[Paper]:
         if q:
-            return storage.search_local(q, limit=limit)
+            return storage.search_local(q, limit=limit, library_only=True)
         return storage.list_papers(
             limit=limit,
             collection_id=collection_id,
             reading_status=reading_status,
             starred=starred,
             tag=tag,
+            downloaded_only=downloaded_only,
+            library_only=True,
         )
+
+    @app.post("/api/library/scan-pdfs", dependencies=[Depends(verify_token)])
+    def scan_local_pdf_folder() -> dict[str, int]:
+        """Scan pdf_dir on disk and register any untracked PDF files into the in-app library."""
+        cfg.ensure_dirs()
+        existing_paths = {p.local_pdf_path for p in storage.list_papers(limit=1000, library_only=False) if p.local_pdf_path}
+        added = 0
+        for pdf_file in sorted(cfg.pdf_dir.glob("*.pdf")):
+            if str(pdf_file) in existing_paths:
+                continue
+            raw = pdf_file.read_bytes()
+            if not raw.startswith(b"%PDF"):
+                continue
+            sha = hashlib.sha256(raw).hexdigest()
+            md_path = cfg.md_dir / f"{pdf_file.stem}.md"
+            md_text = ""
+            try:
+                md_text = extract_pdf_to_markdown(pdf_file, md_path)
+            except Exception:
+                md_path = None
+            paper = Paper(
+                paper_id=f"local:{sha[:16]}",
+                title=pdf_file.stem.replace("_", " ").strip(),
+                publisher="Local PDF",
+                source="folder_scan",
+                local_pdf_path=str(pdf_file),
+                local_md_path=str(md_path) if md_path else None,
+                sha256=sha,
+                in_library=True,
+            )
+            storage.upsert_paper(paper, fulltext=md_text, in_library=True)
+            added += 1
+        return {"added": added}
+
+    @app.get("/api/papers/{paper_id:path}/detail", response_model=Paper, dependencies=[Depends(verify_token)])
+    def get_paper_detail(paper_id: str) -> Paper:
+        paper = storage.get_paper(unquote(paper_id))
+        if not paper:
+            raise HTTPException(status_code=404, detail="Paper not found")
+        return paper
+
+    @app.get("/api/papers/{paper_id:path}/annotations", response_model=list[Annotation], dependencies=[Depends(verify_token)])
+    def get_annotations(paper_id: str) -> list[Annotation]:
+        return storage.list_annotations(unquote(paper_id))
+
+    @app.post("/api/papers/{paper_id:path}/annotations", response_model=Annotation, dependencies=[Depends(verify_token)])
+    def add_annotation(paper_id: str, req: AnnotationCreate) -> Annotation:
+        ann = storage.create_annotation(unquote(paper_id), req)
+        if not ann:
+            raise HTTPException(status_code=404, detail="Paper not found")
+        return ann
+
+    @app.patch("/api/annotations/{ann_id}", response_model=Annotation, dependencies=[Depends(verify_token)])
+    def patch_annotation(ann_id: int, req: AnnotationUpdate) -> Annotation:
+        ann = storage.update_annotation(ann_id, req)
+        if not ann:
+            raise HTTPException(status_code=404, detail="Annotation not found")
+        return ann
+
+    @app.delete("/api/annotations/{ann_id}", dependencies=[Depends(verify_token)])
+    def remove_annotation(ann_id: int) -> dict[str, str]:
+        if not storage.delete_annotation(ann_id):
+            raise HTTPException(status_code=404, detail="Annotation not found")
+        return {"status": "deleted"}
 
     @app.post("/api/import/pdf", response_model=Paper, dependencies=[Depends(verify_token)])
     async def import_local_pdf(
@@ -236,7 +317,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             sha256=sha256,
             collection_id=collection_id,
         )
-        storage.upsert_paper(paper, fulltext=md_text)
+        storage.upsert_paper(paper, fulltext=md_text, in_library=True)
         return storage.get_paper(paper.paper_id) or paper
 
     @app.get("/api/export/bibtex", response_class=PlainTextResponse, dependencies=[Depends(verify_token)])

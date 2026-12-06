@@ -40,6 +40,7 @@ class Paper(BaseModel):
     tags: list[str] = Field(default_factory=list)
     collection_id: Optional[int] = None
     note_path: Optional[str] = None
+    in_library: bool = False
 
 
 class PaperUpdateRequest(BaseModel):
@@ -53,6 +54,7 @@ class PaperUpdateRequest(BaseModel):
     tags: Optional[list[str]] = None
     collection_id: Optional[int] = None
     clear_collection: bool = False
+    in_library: Optional[bool] = None
 
 
 class NoteUpdateRequest(BaseModel):
@@ -124,3 +126,25 @@ class LibraryStats(BaseModel):
     parsed_markdowns: int
     today_downloads: int
     daily_limit: int
+
+
+class Annotation(BaseModel):
+    id: int
+    paper_id: str
+    page_num: int = 1
+    color: Literal["yellow", "green", "blue", "pink"] = "yellow"
+    quote_text: str = ""
+    comment: str = ""
+    created_at: str = ""
+
+
+class AnnotationCreate(BaseModel):
+    page_num: int = Field(default=1, ge=1)
+    color: Literal["yellow", "green", "blue", "pink"] = "yellow"
+    quote_text: str = Field(..., min_length=1)
+    comment: str = ""
+
+
+class AnnotationUpdate(BaseModel):
+    color: Optional[Literal["yellow", "green", "blue", "pink"]] = None
+    comment: Optional[str] = None

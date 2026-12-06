@@ -327,3 +327,44 @@ class TestV20ClosedLoop(unittest.TestCase):
             self.assertTrue(Path(saved[1]).exists())
             found = storage.search_local("蒸馏采样器")
             self.assertEqual(len(found), 1)
+
+
+class TestV21ReaderStudio(unittest.TestCase):
+    def test_search_cache_separated_from_user_library_and_annotations_crud(self) -> None:
+        from ustc_paper_hub.models import AnnotationCreate, AnnotationUpdate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            storage = LibraryStorage(Path(tmp) / "lib.db")
+            p_cache = Paper(paper_id="doi:10.1000/cache", title="Cached Search Result")
+            p_lib = Paper(
+                paper_id="doi:10.1000/saved",
+                title="Downloaded Library Paper",
+                local_pdf_path="/tmp/fake.pdf",
+                in_library=True,
+            )
+            storage.upsert_paper(p_cache, in_library=False)
+            storage.upsert_paper(p_lib, in_library=True)
+
+            # Library view should ONLY return in_library=1 papers
+            lib_papers = storage.list_papers(library_only=True)
+            self.assertEqual([p.paper_id for p in lib_papers], ["doi:10.1000/saved"])
+
+            # Annotations CRUD
+            ann = storage.create_annotation(
+                p_lib.paper_id,
+                AnnotationCreate(page_num=3, color="green", quote_text="Key theorem", comment="Very useful"),
+            )
+            self.assertIsNotNone(ann)
+            assert ann is not None
+            updated = storage.update_annotation(ann.id, AnnotationUpdate(comment="Updated note"))
+            self.assertEqual(updated.comment, "Updated note")
+            self.assertEqual(len(storage.list_annotations(p_lib.paper_id)), 1)
+            self.assertTrue(storage.delete_annotation(ann.id))
+            self.assertEqual(len(storage.list_annotations(p_lib.paper_id)), 0)
+
+    def test_reader_html_asset_exists(self) -> None:
+        reader = Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "static" / "reader.html"
+        self.assertTrue(reader.exists())
+        text = reader.read_text(encoding="utf-8")
+        self.assertIn("/annotations", text)
+        self.assertIn("pdfjsLib", text)

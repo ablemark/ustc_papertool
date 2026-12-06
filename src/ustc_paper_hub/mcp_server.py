@@ -155,3 +155,9 @@ def run_mcp_stdio() -> None:
 
 if __name__ == "__main__":
     run_mcp_stdio()
+
+
+@mcp.tool()
+def get_paper_annotations(paper_id: str) -> list[dict]:
+    """Read all PDF highlights and user comments saved in the full-screen reader for a paper."""
+    return [a.model_dump() for a in storage.list_annotations(paper_id)]

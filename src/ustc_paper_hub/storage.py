@@ -1,4 +1,4 @@
-"""SQLite + FTS5 local storage for papers, collections, notes, and download audit logs."""
+"""SQLite + FTS5 local storage for user library, search cache, collections, annotations, and notes."""
 
 from __future__ import annotations
 
@@ -10,11 +10,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
-from .models import Collection, LibraryStats, Paper, PaperUpdateRequest
+from .models import Annotation, AnnotationCreate, AnnotationUpdate, Collection, LibraryStats, Paper, PaperUpdateRequest
 
 
 def sanitize_fts_query(raw: str) -> str:
-    """Convert arbitrary user input (including DOIs, hyphens, C++) into a safe FTS5 MATCH string."""
     tokens = re.findall(r"[A-Za-z0-9\u4e00-\u9fff]+", raw)
     if not tokens:
         return ""
@@ -69,10 +68,23 @@ class LibraryStorage:
                     collection_id INTEGER,
                     note_path TEXT,
                     note_content TEXT DEFAULT '',
+                    in_library INTEGER DEFAULT 0,
                     updated_at TEXT NOT NULL
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_papers_doi ON papers(doi);
+
+                CREATE TABLE IF NOT EXISTS annotations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    paper_id TEXT NOT NULL,
+                    page_num INTEGER NOT NULL DEFAULT 1,
+                    color TEXT NOT NULL DEFAULT 'yellow',
+                    quote_text TEXT NOT NULL,
+                    comment TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_annotations_paper ON annotations(paper_id);
 
                 CREATE TABLE IF NOT EXISTS download_logs (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -90,7 +102,6 @@ class LibraryStorage:
                 );
                 """
             )
-            # Safe backward-compatible column migrations for existing databases
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(papers)").fetchall()}
             migrations = (
                 ("publisher", "TEXT DEFAULT 'Other'"),
@@ -100,10 +111,23 @@ class LibraryStorage:
                 ("collection_id", "INTEGER"),
                 ("note_path", "TEXT"),
                 ("note_content", "TEXT DEFAULT ''"),
+                ("in_library", "INTEGER DEFAULT 0"),
             )
             for col_name, col_def in migrations:
                 if col_name not in cols:
                     conn.execute(f"ALTER TABLE papers ADD COLUMN {col_name} {col_def}")
+            # Promote already-downloaded or collected papers in legacy DBs to in_library=1
+            conn.execute(
+                """
+                UPDATE papers SET in_library = 1
+                WHERE in_library = 0 AND (
+                    local_pdf_path IS NOT NULL
+                    OR starred = 1
+                    OR collection_id IS NOT NULL
+                    OR COALESCE(note_content, '') != ''
+                )
+                """
+            )
 
     def _row_to_paper(self, row: sqlite3.Row) -> Paper:
         keys = set(row.keys())
@@ -129,6 +153,7 @@ class LibraryStorage:
             tags=json.loads(row["tags_json"] or "[]") if "tags_json" in keys else [],
             collection_id=row["collection_id"] if "collection_id" in keys else None,
             note_path=row["note_path"] if "note_path" in keys else None,
+            in_library=bool(row["in_library"]) if "in_library" in keys else False,
         )
 
     # --- Collections ---
@@ -138,18 +163,13 @@ class LibraryStorage:
                 """
                 SELECT c.id, c.name, c.created_at, COUNT(p.paper_id) AS paper_count
                 FROM collections c
-                LEFT JOIN papers p ON p.collection_id = c.id
+                LEFT JOIN papers p ON p.collection_id = c.id AND p.in_library = 1
                 GROUP BY c.id
                 ORDER BY c.name COLLATE NOCASE ASC
                 """
             ).fetchall()
             return [
-                Collection(
-                    id=int(r["id"]),
-                    name=r["name"],
-                    paper_count=int(r["paper_count"]),
-                    created_at=r["created_at"],
-                )
+                Collection(id=int(r["id"]), name=r["name"], paper_count=int(r["paper_count"]), created_at=r["created_at"])
                 for r in rows
             ]
 
@@ -157,10 +177,7 @@ class LibraryStorage:
         clean = name.strip()
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as conn:
-            conn.execute(
-                "INSERT OR IGNORE INTO collections (name, created_at) VALUES (?, ?)",
-                (clean, now),
-            )
+            conn.execute("INSERT OR IGNORE INTO collections (name, created_at) VALUES (?, ?)", (clean, now))
             row = conn.execute("SELECT id, name, created_at FROM collections WHERE name = ?", (clean,)).fetchone()
             return Collection(id=int(row["id"]), name=row["name"], paper_count=0, created_at=row["created_at"])
 
@@ -169,12 +186,82 @@ class LibraryStorage:
             conn.execute("UPDATE papers SET collection_id = NULL WHERE collection_id = ?", (collection_id,))
             conn.execute("DELETE FROM collections WHERE id = ?", (collection_id,))
 
+    # --- Annotations (PDF highlights & comments) ---
+    def list_annotations(self, paper_id: str) -> list[Annotation]:
+        existing = self.get_paper(paper_id)
+        pid = existing.paper_id if existing else paper_id
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM annotations WHERE paper_id = ? ORDER BY page_num ASC, id ASC",
+                (pid,),
+            ).fetchall()
+            return [
+                Annotation(
+                    id=int(r["id"]),
+                    paper_id=r["paper_id"],
+                    page_num=int(r["page_num"]),
+                    color=r["color"],  # type: ignore[arg-type]
+                    quote_text=r["quote_text"],
+                    comment=r["comment"],
+                    created_at=r["created_at"],
+                )
+                for r in rows
+            ]
+
+    def create_annotation(self, paper_id: str, req: AnnotationCreate) -> Optional[Annotation]:
+        existing = self.get_paper(paper_id)
+        if not existing:
+            return None
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO annotations (paper_id, page_num, color, quote_text, comment, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (existing.paper_id, req.page_num, req.color, req.quote_text.strip(), req.comment.strip(), now),
+            )
+            conn.execute("UPDATE papers SET in_library = 1, updated_at = ? WHERE paper_id = ?", (now, existing.paper_id))
+            ann_id = int(cur.lastrowid)
+        return Annotation(
+            id=ann_id,
+            paper_id=existing.paper_id,
+            page_num=req.page_num,
+            color=req.color,
+            quote_text=req.quote_text.strip(),
+            comment=req.comment.strip(),
+            created_at=now,
+        )
+
+    def update_annotation(self, ann_id: int, req: AnnotationUpdate) -> Optional[Annotation]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM annotations WHERE id = ?", (ann_id,)).fetchone()
+            if not row:
+                return None
+            color = req.color if req.color is not None else row["color"]
+            comment = req.comment if req.comment is not None else row["comment"]
+            conn.execute("UPDATE annotations SET color = ?, comment = ? WHERE id = ?", (color, comment, ann_id))
+            return Annotation(
+                id=int(row["id"]),
+                paper_id=row["paper_id"],
+                page_num=int(row["page_num"]),
+                color=color,  # type: ignore[arg-type]
+                quote_text=row["quote_text"],
+                comment=comment,
+                created_at=row["created_at"],
+            )
+
+    def delete_annotation(self, ann_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM annotations WHERE id = ?", (ann_id,))
+            return cur.rowcount > 0
+
     # --- Papers ---
-    def upsert_paper(self, paper: Paper, fulltext: str = "") -> None:
+    def upsert_paper(self, paper: Paper, fulltext: str = "", in_library: Optional[bool] = None) -> None:
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as conn:
             existing = conn.execute(
-                "SELECT local_pdf_path, local_md_path, sha256, reading_status, starred, tags_json, collection_id, note_path, note_content FROM papers WHERE paper_id = ?",
+                "SELECT local_pdf_path, local_md_path, sha256, reading_status, starred, tags_json, collection_id, note_path, note_content, in_library FROM papers WHERE paper_id = ?",
                 (paper.paper_id,),
             ).fetchone()
             local_pdf = paper.local_pdf_path or (existing["local_pdf_path"] if existing else None)
@@ -187,13 +274,17 @@ class LibraryStorage:
             note_path = paper.note_path or (existing["note_path"] if existing else None)
             note_content = existing["note_content"] if existing else ""
 
+            auto_in_lib = bool(local_pdf or starred or collection_id is not None or paper.in_library)
+            prev_in_lib = bool(existing["in_library"]) if existing else False
+            final_in_lib = int(in_library if in_library is not None else (prev_in_lib or True))
+
             conn.execute(
                 """
                 INSERT INTO papers (
                     paper_id, doi, arxiv_id, title, authors_json, year, venue, publisher, abstract,
                     cited_by_count, oa_pdf_url, source, local_pdf_path, local_md_path, sha256,
-                    reading_status, starred, tags_json, collection_id, note_path, note_content, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    reading_status, starred, tags_json, collection_id, note_path, note_content, in_library, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(paper_id) DO UPDATE SET
                     doi = COALESCE(excluded.doi, papers.doi),
                     arxiv_id = COALESCE(excluded.arxiv_id, papers.arxiv_id),
@@ -208,6 +299,7 @@ class LibraryStorage:
                     local_pdf_path = COALESCE(excluded.local_pdf_path, papers.local_pdf_path),
                     local_md_path = COALESCE(excluded.local_md_path, papers.local_md_path),
                     sha256 = COALESCE(excluded.sha256, papers.sha256),
+                    in_library = MAX(excluded.in_library, papers.in_library),
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -232,6 +324,7 @@ class LibraryStorage:
                     collection_id,
                     note_path,
                     note_content,
+                    final_in_lib,
                     now,
                 ),
             )
@@ -260,13 +353,15 @@ class LibraryStorage:
         collection_id = None if req.clear_collection else (
             req.collection_id if req.collection_id is not None else existing.collection_id
         )
+        in_lib = req.in_library if req.in_library is not None else True
 
         with self._connect() as conn:
             conn.execute(
                 """
                 UPDATE papers SET
                     title = ?, authors_json = ?, year = ?, venue = ?, publisher = ?,
-                    reading_status = ?, starred = ?, tags_json = ?, collection_id = ?, updated_at = ?
+                    reading_status = ?, starred = ?, tags_json = ?, collection_id = ?,
+                    in_library = ?, updated_at = ?
                 WHERE paper_id = ?
                 """,
                 (
@@ -279,6 +374,7 @@ class LibraryStorage:
                     int(starred),
                     json.dumps(tags, ensure_ascii=False),
                     collection_id,
+                    int(in_lib),
                     now,
                     existing.paper_id,
                 ),
@@ -290,6 +386,7 @@ class LibraryStorage:
         if not existing:
             return False
         with self._connect() as conn:
+            conn.execute("DELETE FROM annotations WHERE paper_id = ?", (existing.paper_id,))
             conn.execute("DELETE FROM papers WHERE paper_id = ?", (existing.paper_id,))
             conn.execute("DELETE FROM papers_fts WHERE paper_id = ?", (existing.paper_id,))
         return True
@@ -324,7 +421,7 @@ class LibraryStorage:
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as conn:
             conn.execute(
-                "UPDATE papers SET note_content = ?, note_path = ?, updated_at = ? WHERE paper_id = ?",
+                "UPDATE papers SET note_content = ?, note_path = ?, in_library = 1, updated_at = ? WHERE paper_id = ?",
                 (final_content, str(target), now, existing.paper_id),
             )
             self._reindex_fts(conn, existing.paper_id, existing.title, existing.abstract or "", final_content)
@@ -341,15 +438,21 @@ class LibraryStorage:
 
     def list_papers(
         self,
-        limit: int = 50,
+        limit: int = 100,
         offset: int = 0,
         collection_id: Optional[int] = None,
         reading_status: Optional[str] = None,
         starred: Optional[bool] = None,
         tag: Optional[str] = None,
+        downloaded_only: bool = False,
+        library_only: bool = True,
     ) -> list[Paper]:
         clauses: list[str] = []
         params: list[object] = []
+        if library_only:
+            clauses.append("in_library = 1")
+        if downloaded_only:
+            clauses.append("local_pdf_path IS NOT NULL")
         if collection_id is not None:
             clauses.append("collection_id = ?")
             params.append(collection_id)
@@ -371,16 +474,18 @@ class LibraryStorage:
             ).fetchall()
             return [self._row_to_paper(r) for r in rows]
 
-    def search_local(self, query: str, limit: int = 20) -> list[Paper]:
+    def search_local(self, query: str, limit: int = 30, library_only: bool = True) -> list[Paper]:
         safe_q = sanitize_fts_query(query)
+        lib_filter = "AND p.in_library = 1" if library_only else ""
+        lib_filter_plain = "AND in_library = 1" if library_only else ""
         with self._connect() as conn:
             if safe_q:
                 try:
                     rows = conn.execute(
-                        """
+                        f"""
                         SELECT p.* FROM papers p
                         JOIN papers_fts f ON p.paper_id = f.paper_id
-                        WHERE papers_fts MATCH ?
+                        WHERE papers_fts MATCH ? {lib_filter}
                         ORDER BY bm25(papers_fts)
                         LIMIT ?
                         """,
@@ -393,9 +498,10 @@ class LibraryStorage:
 
             like = f"%{query.strip()}%"
             rows = conn.execute(
-                """
+                f"""
                 SELECT * FROM papers
-                WHERE title LIKE ? OR COALESCE(abstract, '') LIKE ? OR COALESCE(doi, '') LIKE ? OR COALESCE(note_content, '') LIKE ?
+                WHERE (title LIKE ? OR COALESCE(abstract, '') LIKE ? OR COALESCE(doi, '') LIKE ? OR COALESCE(note_content, '') LIKE ?)
+                {lib_filter_plain}
                 ORDER BY updated_at DESC
                 LIMIT ?
                 """,
@@ -425,9 +531,9 @@ class LibraryStorage:
 
     def get_stats(self, daily_limit: int) -> LibraryStats:
         with self._connect() as conn:
-            total = conn.execute("SELECT COUNT(*) FROM papers").fetchone()[0]
-            pdfs = conn.execute("SELECT COUNT(*) FROM papers WHERE local_pdf_path IS NOT NULL").fetchone()[0]
-            mds = conn.execute("SELECT COUNT(*) FROM papers WHERE local_md_path IS NOT NULL").fetchone()[0]
+            total = conn.execute("SELECT COUNT(*) FROM papers WHERE in_library = 1").fetchone()[0]
+            pdfs = conn.execute("SELECT COUNT(*) FROM papers WHERE in_library = 1 AND local_pdf_path IS NOT NULL").fetchone()[0]
+            mds = conn.execute("SELECT COUNT(*) FROM papers WHERE in_library = 1 AND local_md_path IS NOT NULL").fetchone()[0]
         return LibraryStats(
             total_papers=int(total),
             downloaded_pdfs=int(pdfs),

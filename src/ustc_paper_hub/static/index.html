@@ -215,7 +215,8 @@
       <div>
         <div class="nav-group-title">工作视图</div>
         <button class="nav-item active" data-view="online"><span>在线四引擎检索</span></button>
-        <button class="nav-item" data-view="all"><span>全部本地文献</span></button>
+        <button class="nav-item" data-view="downloaded"><span>已下载 PDF 库</span></button>
+        <button class="nav-item" data-view="all"><span>全部我的文献</span></button>
         <button class="nav-item" data-view="starred"><span>星标收藏</span></button>
         <button class="nav-item" data-view="reading"><span>精读中</span></button>
         <button class="nav-item" data-view="read"><span>已读 / 已引用</span></button>
@@ -232,6 +233,7 @@
       <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:6px;">
         <input type="file" id="pdf-upload-input" accept=".pdf,application/pdf" style="display:none;" />
         <button class="btn primary xs" id="btn-import-pdf">+ 导入本地 PDF</button>
+        <button class="btn xs" id="btn-scan-pdfs">扫描下载目录入库</button>
         <button class="btn xs" id="btn-export-bib">导出当前 BibTeX</button>
       </div>
     </aside>
@@ -298,7 +300,8 @@
 
       <div class="pane-tabs">
         <button class="pane-tab active" data-pane="note">精读笔记</button>
-        <button class="pane-tab" data-pane="pdf">原版 PDF</button>
+        <button class="pane-tab" data-pane="pdf">快速看 PDF</button>
+        <button class="btn xs primary" id="btn-goto-reader" disabled style="margin-left:auto;background:#0f766e;border-color:#0f766e;">打开全屏精读页 ↗</button>
         <button class="pane-tab" data-pane="md">解析正文</button>
         <button class="pane-tab" data-pane="meta">元数据编辑</button>
       </div>
@@ -548,7 +551,8 @@
               ${p.abstract ? `<p class="paper-abstract" onclick="this.classList.toggle('expanded')">${escapeHtml(p.abstract)}</p>` : ""}
               <div class="paper-actions">
                 <button class="btn xs primary" data-action="download" data-id="${escapeHtml(p.paper_id)}">${p.local_pdf_path ? "已入库" : "下载 PDF"}</button>
-                <button class="btn xs" data-action="select" data-id="${escapeHtml(p.paper_id)}">阅读与笔记</button>
+                <button class="btn xs primary" style="background:#0f766e;border-color:#0f766e;" data-action="open-reader" data-id="${escapeHtml(p.paper_id)}" ${p.local_pdf_path ? "" : "disabled"}>全屏精读</button>
+                <button class="btn xs" data-action="select" data-id="${escapeHtml(p.paper_id)}">右侧速览</button>
                 <button class="btn xs" data-action="open-pdf" data-id="${escapeHtml(p.paper_id)}" ${p.local_pdf_path ? "" : "disabled"}>外部打开</button>
                 <button class="btn xs" data-action="bibtex" data-id="${escapeHtml(p.paper_id)}">BibTeX</button>
               </div>
@@ -589,6 +593,7 @@
         } else {
           const params = new URLSearchParams({ limit: "100" });
           if (q) params.set("q", q);
+          if (state.view === "downloaded") params.set("downloaded_only", "true");
           if (state.view === "starred") params.set("starred", "true");
           if (state.view === "reading") params.set("reading_status", "reading");
           if (state.view === "read") params.set("reading_status", "read");
@@ -597,7 +602,20 @@
         }
         state.selected.clear();
         renderPapers();
+        
+    $("btn-goto-reader").addEventListener("click", () => {
+      if (state.activePaperId) window.location.href = `/reader?paper_id=${encodeURIComponent(state.activePaperId)}`;
+    });
+    $("btn-scan-pdfs").addEventListener("click", async () => {
+      try {
+        const res = await apiFetch("/api/library/scan-pdfs", { method: "POST" });
+        showToast(`扫描完成：新入库 ${res.added} 篇本地 PDF`);
         loadGlobals();
+        if (state.view !== "online") loadCurrentView();
+      } catch (err) { showToast(`扫描失败：${err.message}`); }
+    });
+
+    loadGlobals();
       } catch (err) {
         showToast(`查询失败：${err.message}`);
       } finally {
@@ -618,6 +636,7 @@
       $("btn-meta-save").disabled = false;
       $("btn-paper-delete").disabled = false;
       $("btn-open-ext-pdf").disabled = !p.local_pdf_path;
+      $("btn-goto-reader").disabled = !p.local_pdf_path;
 
       // Populate metadata editor
       $("edit-title").value = p.title || "";
@@ -758,6 +777,7 @@
       const el = e.target.closest("[data-action]");
       if (!el) return;
       const { action, id } = el.dataset;
+      if (action === "open-reader") { window.location.href = `/reader?paper_id=${encodeURIComponent(id)}`; return; }
       if (action === "select") selectPaper(id);
       if (action === "download") triggerDownload([id], false);
       if (action === "open-pdf") {
