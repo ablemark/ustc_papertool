@@ -18,7 +18,7 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, 
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
-from .ai_service import explain_academic_text, translate_text
+from .ai_service import ai_generate_page_annotations, explain_academic_text, translate_text
 from .config import Settings
 from .downloader import DownloadManager, build_safe_filename
 from .models import (
@@ -38,7 +38,7 @@ from .models import (
     SearchResponse,
     TranslateRequest,
 )
-from .parser import extract_pdf_to_markdown, get_pdf_page_count, get_pdf_page_text, paper_to_bibtex, read_markdown_pages, render_pdf_page_png, search_pdf_text
+from .parser import export_annotated_pdf, extract_pdf_to_markdown, get_pdf_page_count, get_pdf_page_spans, get_pdf_page_text, locate_text_bbox_in_pdf, paper_to_bibtex, read_markdown_pages, render_pdf_page_png, search_pdf_text
 from .search import AggregatedSearcher
 from .storage import LibraryStorage
 
@@ -107,7 +107,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     app = FastAPI(
         title="USTC Paper Hub Local API",
-        version="3.1.0",
+        version="3.3.0",
         description="Local-only academic paper search, download, management, PDF reader, notes, and AI MCP bridge.",
     )
 
@@ -134,7 +134,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     def get_pdf_page_image_query(
         paper_id: str = Query(...),
         page_num: int = Query(default=1, ge=1),
-        zoom: float = Query(default=1.8, ge=0.8, le=3.0),
+        zoom: float = Query(default=1.8, ge=0.5, le=3.0),
     ) -> Response:
         paper = storage.get_paper(unquote(paper_id))
         if not paper or not paper.local_pdf_path or not Path(paper.local_pdf_path).exists():
@@ -145,7 +145,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"PDF 渲染失败：{exc}") from exc
-        return Response(content=png_bytes, media_type="image/png")
+        return Response(content=png_bytes, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
 
     @app.get("/api/pdf/page-text", dependencies=[Depends(verify_token)])
     def get_pdf_page_text_query(
@@ -216,6 +216,109 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"AI 解读失败：{exc}") from exc
+
+    @app.post("/api/papers/{paper_id:path}/ai-annotate-page", dependencies=[Depends(verify_token)])
+    async def api_ai_annotate_page(
+        paper_id: str,
+        page_num: int = Query(default=1, ge=1),
+        instruction: str = Query(default="请挑出本页最核心的 2 到 4 处关键句子、方法或公式，给出精准的英文原文摘录和简洁中文批注。"),
+    ) -> dict[str, object]:
+        paper = storage.get_paper(unquote(paper_id))
+        if not paper or not paper.local_pdf_path or not Path(paper.local_pdf_path).exists():
+            raise HTTPException(status_code=404, detail="本地 PDF 文件不存在，请先下载。")
+        pdf_path = Path(paper.local_pdf_path)
+        page_text = get_pdf_page_text(pdf_path, page_num)
+        if not page_text.strip():
+            raise HTTPException(status_code=400, detail="当前页未提取到可选文字，无法自动批注。")
+        try:
+            suggestions = await ai_generate_page_annotations(
+                page_text, cfg, paper_title=paper.title, instruction=instruction
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"AI 批注失败：{exc}") from exc
+
+        created: list[Annotation] = []
+        for idx, item in enumerate(suggestions):
+            bbox = locate_text_bbox_in_pdf(pdf_path, page_num, item["quote"]) if item["quote"] else None
+            if bbox:
+                x, y, w, h = bbox
+                kind = "box"
+            else:
+                # Fallback pin along right margin if quote wasn't matched verbatim
+                x, y, w, h = 0.92, min(0.85, 0.18 + idx * 0.18), None, None
+                kind = "pin"
+            ann = storage.create_annotation(
+                paper.paper_id,
+                AnnotationCreate(
+                    page_num=page_num,
+                    kind=kind,  # type: ignore[arg-type]
+                    color=item["color"],  # type: ignore[arg-type]
+                    x=x,
+                    y=y,
+                    w=w,
+                    h=h,
+                    quote_text=item["quote"] or f"[p.{page_num} AI 批注]",
+                    comment=item["comment"],
+                ),
+            )
+            if ann:
+                created.append(ann)
+        return {"created_count": len(created), "annotations": [a.model_dump() for a in created]}
+
+    @app.get("/api/papers/{paper_id:path}/export-annotated-pdf", dependencies=[Depends(verify_token)])
+    def api_export_annotated_pdf(paper_id: str) -> Response:
+        paper = storage.get_paper(unquote(paper_id))
+        if not paper or not paper.local_pdf_path or not Path(paper.local_pdf_path).exists():
+            raise HTTPException(status_code=404, detail="本地 PDF 文件不存在。")
+        anns = storage.list_annotations(paper.paper_id)
+        pdf_bytes = export_annotated_pdf(Path(paper.local_pdf_path), anns)
+        filename = f"{Path(paper.local_pdf_path).stem}_annotated.pdf"
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    @app.get("/api/pdf/page-spans", dependencies=[Depends(verify_token)])
+    def get_pdf_page_spans_api(
+        paper_id: str = Query(...),
+        page_num: int = Query(default=1, ge=1),
+    ) -> dict[str, object]:
+        paper = storage.get_paper(unquote(paper_id))
+        if not paper or not paper.local_pdf_path or not Path(paper.local_pdf_path).exists():
+            raise HTTPException(status_code=404, detail="本地 PDF 文件不存在，请先下载。")
+        return {"page_num": page_num, "spans": get_pdf_page_spans(Path(paper.local_pdf_path), page_num)}
+
+    @app.post("/api/papers/{paper_id:path}/annotate-quote", response_model=Annotation, dependencies=[Depends(verify_token)])
+    def annotate_quote_on_pdf(paper_id: str, req: AnnotationCreate) -> Annotation:
+        paper = storage.get_paper(unquote(paper_id))
+        if not paper:
+            raise HTTPException(status_code=404, detail="Paper not found")
+        x, y, w, h, kind = req.x, req.y, req.w, req.h, req.kind
+        if (x is None or y is None) and req.quote_text and paper.local_pdf_path and Path(paper.local_pdf_path).exists():
+            bbox = locate_text_bbox_in_pdf(Path(paper.local_pdf_path), req.page_num, req.quote_text)
+            if bbox:
+                x, y, w, h = bbox
+                kind = "box"
+        ann = storage.create_annotation(
+            paper.paper_id,
+            AnnotationCreate(
+                page_num=req.page_num,
+                kind=kind,  # type: ignore[arg-type]
+                color=req.color,
+                x=x,
+                y=y,
+                w=w,
+                h=h,
+                quote_text=req.quote_text,
+                comment=req.comment,
+            ),
+        )
+        if not ann:
+            raise HTTPException(status_code=500, detail="保存批注失败")
+        return ann
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -458,7 +561,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     def get_paper_page_image(
         paper_id: str,
         page_num: int,
-        zoom: float = Query(default=1.8, ge=0.8, le=3.0),
+        zoom: float = Query(default=1.8, ge=0.5, le=3.0),
     ) -> Response:
         paper = storage.get_paper(unquote(paper_id))
         if not paper or not paper.local_pdf_path or not Path(paper.local_pdf_path).exists():
@@ -467,7 +570,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             png_bytes = render_pdf_page_png(Path(paper.local_pdf_path), page_num=page_num, zoom=zoom)
         except IndexError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return Response(content=png_bytes, media_type="image/png")
+        return Response(content=png_bytes, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
 
     @app.get("/api/papers/{paper_id:path}/page/{page_num}/text", dependencies=[Depends(verify_token)])
     def get_paper_page_text_api(paper_id: str, page_num: int) -> dict[str, object]:

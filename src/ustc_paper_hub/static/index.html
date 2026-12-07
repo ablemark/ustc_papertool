@@ -274,7 +274,7 @@
         <path d="M18.2 25.5C19.2 26.7 20.8 26.7 21.8 25.5" stroke="#ff5c93" stroke-width="1.8" stroke-linecap="round"/>
       </svg>
       <span class="brand-title">USTC Paper Hub</span>
-      <span class="pill pink">✨ 星海樱梦 v3.1</span>
+      <span class="pill pink">✨ 星海樱梦 v3.3</span>
       <span class="pill muted" id="session-badge">校内会话：未检测</span>
     </div>
     <div class="toolbar">
@@ -618,6 +618,7 @@
         else if (p.oa_pdf_url) badges.push(`<span class="pill">✨ OA直下</span>`);
         else badges.push(`<span class="pill amber">校内权限</span>`);
         if (p.reading_status && p.reading_status !== "unread") badges.push(`<span class="pill pink">${STATUS_LABELS[p.reading_status] || p.reading_status}</span>`);
+        if (p.last_page && p.last_page > 1) badges.push(`<span class="pill muted">读至 p.${p.last_page}</span>`);
         if (p.cited_by_count > 0) badges.push(`<span class="pill muted">被引 ${p.cited_by_count}</span>`);
         (p.tags || []).slice(0, 3).forEach((t) => badges.push(`<span class="pill muted">#${escapeHtml(t)}</span>`));
 

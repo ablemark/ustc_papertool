@@ -41,6 +41,7 @@ class Paper(BaseModel):
     collection_id: Optional[int] = None
     note_path: Optional[str] = None
     in_library: bool = False
+    last_page: int = 1
 
 
 class PaperUpdateRequest(BaseModel):
@@ -55,6 +56,7 @@ class PaperUpdateRequest(BaseModel):
     collection_id: Optional[int] = None
     clear_collection: bool = False
     in_library: Optional[bool] = None
+    last_page: Optional[int] = Field(default=None, ge=1)
 
 
 class NoteUpdateRequest(BaseModel):

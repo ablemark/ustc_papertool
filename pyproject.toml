@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ustc-paper-hub"
-version = "3.1.0"
+version = "3.3.0"
 description = "Local academic paper search, OA/USTC Shibboleth download manager, Desktop Web UI, and AI MCP/REST bridge."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -14,7 +14,7 @@ dependencies = [
     "uvicorn>=0.32.0",
     "httpx>=0.27.0",
     "pydantic>=2.9.0",
-    "mcp>=1.2.0",
+    "mcp>=1.2.0,<2.0.0",
     "pypdf>=5.0.0",
     "pypdfium2>=4.30.0",
     "pillow>=10.4.0",

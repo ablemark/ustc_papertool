@@ -188,7 +188,48 @@
       border-radius: 999px;
       pointer-events: none;
     }
-    .ann-overlay { position: absolute; inset: 0; z-index: 5; }
+    .text-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 6;
+      overflow: hidden;
+      pointer-events: auto;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .text-layer.disabled { pointer-events: none; user-select: none; }
+    .pdf-span {
+      position: absolute;
+      color: transparent;
+      white-space: pre;
+      cursor: text;
+      line-height: 1;
+      transform-origin: left top;
+    }
+    .pdf-span::selection { background: rgba(255, 92, 147, 0.34); color: transparent; }
+    .ann-overlay { position: absolute; inset: 0; z-index: 7; pointer-events: none; }
+    .ann-overlay.mode-box, .ann-overlay.mode-pin { pointer-events: auto; }
+    .ann-box, .ann-pin { pointer-events: auto; }
+
+    /* In-place floating annotation edit bubble */
+    .ann-popover {
+      position: fixed;
+      z-index: 75;
+      width: 310px;
+      background: var(--surface-solid);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: 0 14px 36px rgba(39, 35, 58, 0.24);
+      padding: 12px;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12.5px;
+    }
+    .ann-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .ann-pop-quote { font-size: 11.5px; color: var(--text-muted); background: var(--surface-muted); padding: 6px 8px; border-radius: 8px; max-height: 64px; overflow-y: auto; font-style: italic; }
+    .ann-pop-text { width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; font-size: 12.5px; background: var(--surface-solid); color: var(--text); resize: vertical; font-family: inherit; }
+
     .ann-overlay.mode-box { cursor: crosshair; }
     .ann-overlay.mode-pin { cursor: copy; }
     .ann-box { position: absolute; border: 2px solid #eab308; background: rgba(250, 204, 21, 0.28); border-radius: 3px; cursor: pointer; }
@@ -273,6 +314,7 @@
         <span class="cdot blue" data-color="blue"></span>
         <span class="cdot pink" data-color="pink"></span>
       </div>
+      <button class="btn primary" id="btn-ai-annotate-page" title="让 AI 直接在本页 PDF 上精准框选重点并写中文批注">✨ AI批注本页</button>
       <button class="btn" id="btn-toggle-text">本页文字</button>
       <form id="pdf-search-form" style="display:inline-flex;gap:3px;">
         <input id="pdf-search-input" type="text" placeholder="全文搜..." style="width:92px;" />
@@ -289,6 +331,7 @@
       </select>
       <button class="btn" id="btn-night" title="护眼反色">👁</button>
       <button class="btn" id="btn-theme" title="日夜主题">🌙</button>
+      <button class="btn" id="btn-export-pdf" title="导出带所有高亮与AI批注的PDF文件">⬇ 批注PDF</button>
       <button class="btn" id="btn-open-sys" title="用系统阅读器打开">↗</button>
       <button class="btn" id="btn-toggle-right" title="折叠/展开笔记栏 (])">📝</button>
     </div>
@@ -363,6 +406,30 @@
     <button class="pop-btn" id="btn-sel-explain">AI解读</button>
     <button class="pop-btn" id="btn-sel-quote">摘录</button>
   </div>
+  <!-- In-place floating annotation edit bubble -->
+  <div id="ann-popover" class="ann-popover">
+    <div class="ann-pop-head">
+      <strong id="ann-pop-page" style="font-size:12px;">p.1 批注</strong>
+      <div class="color-dots" id="ann-pop-colors">
+        <span class="cdot yellow" data-ap-color="yellow"></span>
+        <span class="cdot green" data-ap-color="green"></span>
+        <span class="cdot blue" data-ap-color="blue"></span>
+        <span class="cdot pink" data-ap-color="pink"></span>
+      </div>
+      <button class="btn" id="btn-ap-close" style="padding:2px 6px;font-size:11px;">✕</button>
+    </div>
+    <div id="ann-pop-quote" class="ann-pop-quote"></div>
+    <textarea id="ann-pop-comment" class="ann-pop-text" rows="3" placeholder="原地写批注评语..."></textarea>
+    <div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:space-between;">
+      <div style="display:flex;gap:4px;">
+        <button class="btn primary" id="btn-ap-save" style="padding:4px 9px;font-size:11.5px;">保存</button>
+        <button class="btn" id="btn-ap-trans" style="padding:4px 7px;font-size:11.5px;">翻译</button>
+        <button class="btn" id="btn-ap-ask" style="padding:4px 7px;font-size:11.5px;">追问AI</button>
+      </div>
+      <button class="btn" id="btn-ap-del" style="padding:4px 7px;font-size:11.5px;color:#e11d48;">删除</button>
+    </div>
+  </div>
+
   <div id="toast" class="toast"></div>
 
   <script>
@@ -437,6 +504,7 @@
     function setTool(tool) {
       state.tool = tool;
       ["view", "box", "pin"].forEach((t) => $(`tool-${t}`).classList.toggle("active-tool", t === tool));
+      document.querySelectorAll(".text-layer").forEach((tl) => tl.classList.toggle("disabled", tool !== "view"));
       document.querySelectorAll(".ann-overlay").forEach((ov) => {
         ov.classList.remove("mode-box", "mode-pin");
         if (tool === "box") ov.classList.add("mode-box");
@@ -469,10 +537,18 @@
         card.innerHTML = `
           <div class="page-badge">p.${num}</div>
           <img class="page-img" data-src="/api/pdf/page-image?paper_id=${enc}&page_num=${num}&zoom=${renderZoom}" alt="Page ${num}" />
+          <div class="text-layer ${state.tool !== "view" ? "disabled" : ""}" data-text-page="${num}"></div>
           <div class="ann-overlay ${state.tool === "box" ? "mode-box" : state.tool === "pin" ? "mode-pin" : ""}" data-overlay-page="${num}"></div>
         `;
         const img = card.querySelector(".page-img");
         img.addEventListener("load", () => card.classList.remove("loading"));
+        img.addEventListener("error", () => {
+          const tries = parseInt(img.dataset.retry || "0", 10);
+          if (tries < 2 && img.dataset.src) {
+            img.dataset.retry = String(tries + 1);
+            setTimeout(() => { img.src = `${img.dataset.src}&r=${tries + 1}`; }, 350 * (tries + 1));
+          }
+        });
         stage.appendChild(card);
         attachOverlayHandlers(card.querySelector(".ann-overlay"), num);
 
@@ -495,6 +571,7 @@
           loadPageImageIfNeeded(num);
           loadPageImageIfNeeded(num + 1);
           loadPageImageIfNeeded(num - 1);
+          scheduleSaveLastPage(num);
         }
       }, { root: stage, rootMargin: "400px 0px", threshold: 0.1 });
 
@@ -511,6 +588,7 @@
         const img = card.querySelector(".page-img");
         if (img && !img.src && img.dataset.src) img.src = img.dataset.src;
       }
+      loadPageSpansIfNeeded(num);
       const th = document.querySelector(`.thumb-item[data-thumb-page="${num}"] img`);
       if (th && !th.src && th.dataset.src) th.src = th.dataset.src;
     }
@@ -590,6 +668,7 @@
     }
 
     function renderAllPageOverlays() {
+      document.querySelectorAll(".text-layer").forEach((tl) => tl.classList.toggle("disabled", tool !== "view"));
       document.querySelectorAll(".ann-overlay").forEach((ov) => { ov.innerHTML = ""; });
       for (const a of state.annotations) {
         if (a.x === null || a.y === null || a.x === undefined || a.y === undefined) continue;
@@ -607,10 +686,7 @@
         el.title = a.comment || a.quote_text || `p.${a.page_num}`;
         el.addEventListener("click", (e) => {
           e.stopPropagation();
-          $("right-pane").classList.remove("collapsed");
-          switchStudioTab("annotations");
-          const card = document.querySelector(`.ann-card[data-ann-id="${a.id}"]`);
-          if (card) card.scrollIntoView({ behavior: "smooth", block: "center" });
+          openAnnotationPopover(a, e.clientX, e.clientY);
         });
         ov.appendChild(el);
       }
@@ -724,6 +800,9 @@
         $("note-input").value = noteRes.content || "";
         buildContinuousPages();
         renderAnnotations();
+        if (paper.last_page && paper.last_page > 1 && paper.last_page <= state.numPages) {
+          setTimeout(() => { scrollToPage(paper.last_page); showToast(`✨ 已恢复上次阅读进度：第 ${paper.last_page} 页`); }, 260);
+        }
       } catch (err) { showToast(`加载失败：${err.message}`); }
     }
 
@@ -777,11 +856,11 @@
     document.querySelectorAll("#sel-popover .cdot").forEach((sw) => {
       sw.addEventListener("click", async () => {
         $("sel-popover").style.display = "none";
-        const ann = await apiFetch(`/api/papers/${encodeURIComponent(paperId)}/annotations`, {
+        const ann = await apiFetch(`/api/papers/${encodeURIComponent(paperId)}/annotate-quote`, {
           method: "POST",
-          body: JSON.stringify({ page_num: state.curPage, kind: "highlight", color: sw.dataset.popColor, quote_text: state.selText, comment: "" }),
+          body: JSON.stringify({ page_num: state.selPage || state.curPage, kind: "highlight", color: sw.dataset.popColor, quote_text: state.selText, comment: "" }),
         });
-        state.annotations.push(ann); renderAnnotations(); showToast(`✨ 已保存第 ${state.curPage} 页高亮`);
+        state.annotations.push(ann); renderAllPageOverlays(); renderAnnotations(); showToast(`✨ 已在第 ${ann.page_num} 页直接标亮`);
       });
     });
     $("btn-sel-translate").addEventListener("click", () => { $("sel-popover").style.display = "none"; runTranslate(state.selText); });
@@ -852,6 +931,168 @@
     $("btn-back").addEventListener("click", () => { window.location.href = "/"; });
     $("doc-status").addEventListener("change", async () => { await apiFetch(`/api/papers/${encodeURIComponent(paperId)}`, { method: "PATCH", body: JSON.stringify({ reading_status: $("doc-status").value }) }); showToast("阅读状态已更新"); });
     $("btn-open-sys").addEventListener("click", async () => { await apiFetch(`/api/papers/${encodeURIComponent(paperId)}/open-pdf`, { method: "POST" }); });
+
+    
+    // AI directly annotates the current PDF page with exact bounding boxes
+    $("btn-ai-annotate-page").addEventListener("click", async () => {
+      const btn = $("btn-ai-annotate-page");
+      btn.disabled = true;
+      btn.textContent = "✨ AI批注中...";
+      try {
+        const res = await apiFetch(
+          `/api/papers/${encodeURIComponent(paperId)}/ai-annotate-page?page_num=${state.curPage}`,
+          { method: "POST" }
+        );
+        if (res.annotations && res.annotations.length) {
+          state.annotations.push(...res.annotations);
+          renderAllPageOverlays();
+          renderAnnotations();
+          $("right-pane").classList.remove("collapsed");
+          switchStudioTab("annotations");
+          showToast(`✨ AI 已在第 ${state.curPage} 页精准标注了 ${res.created_count} 处重点`);
+        } else {
+          showToast("AI 未返回可定位的批注");
+        }
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "✨ AI批注本页";
+      }
+    });
+
+    // Export real annotated PDF with burned-in highlights & comments
+    $("btn-export-pdf").addEventListener("click", () => {
+      window.open(`/api/papers/${encodeURIComponent(paperId)}/export-annotated-pdf`, "_blank");
+      showToast("正在导出带批注的 PDF 文件...");
+    });
+
+    // Live sync every 3s so annotations edited by external AI (MCP) appear directly on the PDF in real time!
+    setInterval(async () => {
+      if (document.hidden || !paperId) return;
+      try {
+        const latest = await apiFetch(`/api/papers/${encodeURIComponent(paperId)}/annotations`);
+        if (JSON.stringify(latest) !== JSON.stringify(state.annotations)) {
+          state.annotations = latest;
+          renderAllPageOverlays();
+          renderAnnotations();
+        }
+      } catch (_) {}
+    }, 3000);
+
+
+    // --- v3.3: Transparent PDF text layer + direct selection + in-place annotation popover + last_page ---
+    let pageSaveTimer = null;
+    let activePopAnn = null;
+
+    function scheduleSaveLastPage(num) {
+      if (!paperId || !num) return;
+      clearTimeout(pageSaveTimer);
+      pageSaveTimer = setTimeout(() => {
+        apiFetch(`/api/papers/${encodeURIComponent(paperId)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ last_page: num }),
+        }).catch(() => {});
+      }, 1500);
+    }
+
+    async function loadPageSpansIfNeeded(num) {
+      const layer = document.querySelector(`.text-layer[data-text-page="${num}"]`);
+      if (!layer || layer.dataset.loaded === "1") return;
+      layer.dataset.loaded = "1";
+      try {
+        const res = await apiFetch(`/api/pdf/page-spans?paper_id=${encodeURIComponent(paperId)}&page_num=${num}`);
+        const spans = res.spans || [];
+        const cardH = layer.clientHeight || (state.pageWidthPx * 1.414);
+        const frag = document.createDocumentFragment();
+        for (const s of spans) {
+          const el = document.createElement("span");
+          el.className = "pdf-span";
+          el.textContent = s.text + " ";
+          el.style.left = `${s.x * 100}%`;
+          el.style.top = `${s.y * 100}%`;
+          el.style.width = `${s.w * 100}%`;
+          el.style.height = `${s.h * 100}%`;
+          el.style.fontSize = `${Math.max(8, Math.round(s.h * cardH * 0.92))}px`;
+          frag.appendChild(el);
+        }
+        layer.innerHTML = "";
+        layer.appendChild(frag);
+      } catch (_) {
+        layer.dataset.loaded = "0";
+      }
+    }
+
+    // Direct text selection on PDF pages -> floating highlight/translate/AI popover
+    $("pdf-stage").addEventListener("mouseup", (e) => {
+      if (state.tool !== "view") return;
+      const text = (window.getSelection() ? window.getSelection().toString() : "").trim();
+      const pop = $("sel-popover");
+      if (!text || text.length < 2) { pop.style.display = "none"; return; }
+      const card = e.target.closest ? e.target.closest(".page-card") : null;
+      state.selText = text;
+      state.selPage = card ? parseInt(card.dataset.pageNum || String(state.curPage), 10) : state.curPage;
+      pop.style.display = "flex";
+      pop.style.left = `${Math.min(window.innerWidth - 310, Math.max(12, e.clientX - 110))}px`;
+      pop.style.top = `${Math.max(58, e.clientY - 46)}px`;
+    });
+
+    function openAnnotationPopover(ann, clientX, clientY) {
+      activePopAnn = ann;
+      const pop = $("ann-popover");
+      $("ann-pop-page").textContent = `p.${ann.page_num} 批注`;
+      $("ann-pop-quote").textContent = ann.quote_text || "(无摘录原文)";
+      $("ann-pop-comment").value = ann.comment || "";
+      document.querySelectorAll("#ann-pop-colors .cdot").forEach((d) => d.classList.toggle("active", d.dataset.apColor === ann.color));
+      pop.style.display = "flex";
+      pop.style.left = `${Math.min(window.innerWidth - 330, Math.max(14, clientX + 12))}px`;
+      pop.style.top = `${Math.min(window.innerHeight - 250, Math.max(58, clientY - 20))}px`;
+    }
+
+    $("btn-ap-close").addEventListener("click", () => { $("ann-popover").style.display = "none"; activePopAnn = null; });
+    document.querySelectorAll("#ann-pop-colors .cdot").forEach((d) => {
+      d.addEventListener("click", async () => {
+        if (!activePopAnn) return;
+        const updated = await apiFetch(`/api/annotations/${activePopAnn.id}`, { method: "PATCH", body: JSON.stringify({ color: d.dataset.apColor }) });
+        Object.assign(activePopAnn, updated);
+        const idx = state.annotations.findIndex((x) => x.id === updated.id);
+        if (idx >= 0) state.annotations[idx] = updated;
+        document.querySelectorAll("#ann-pop-colors .cdot").forEach((x) => x.classList.toggle("active", x.dataset.apColor === updated.color));
+        renderAllPageOverlays(); renderAnnotations();
+      });
+    });
+    $("btn-ap-save").addEventListener("click", async () => {
+      if (!activePopAnn) return;
+      const updated = await apiFetch(`/api/annotations/${activePopAnn.id}`, { method: "PATCH", body: JSON.stringify({ comment: $("ann-pop-comment").value }) });
+      Object.assign(activePopAnn, updated);
+      const idx = state.annotations.findIndex((x) => x.id === updated.id);
+      if (idx >= 0) state.annotations[idx] = updated;
+      renderAllPageOverlays(); renderAnnotations();
+      $("ann-popover").style.display = "none";
+      showToast("✨ 批注已原地保存");
+    });
+    $("btn-ap-trans").addEventListener("click", () => {
+      if (!activePopAnn) return;
+      $("ann-popover").style.display = "none";
+      runTranslate(activePopAnn.quote_text || activePopAnn.comment);
+    });
+    $("btn-ap-ask").addEventListener("click", () => {
+      if (!activePopAnn) return;
+      $("ann-popover").style.display = "none";
+      runExplain(`${activePopAnn.quote_text}
+
+已有批注：${activePopAnn.comment}`);
+    });
+    $("btn-ap-del").addEventListener("click", async () => {
+      if (!activePopAnn) return;
+      const id = activePopAnn.id;
+      await apiFetch(`/api/annotations/${id}`, { method: "DELETE" });
+      state.annotations = state.annotations.filter((x) => x.id !== id);
+      $("ann-popover").style.display = "none";
+      activePopAnn = null;
+      renderAllPageOverlays(); renderAnnotations();
+      showToast("已删除批注");
+    });
 
     init();
   </script>

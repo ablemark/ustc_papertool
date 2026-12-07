@@ -5,7 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from mcp.server.fastmcp import FastMCP
+try:
+    from mcp.server.fastmcp import FastMCP as _MCPServer
+except ImportError:
+    from mcp.server.mcpserver import MCPServer as _MCPServer  # type: ignore[import-not-found]
 
 from .config import Settings
 from .downloader import DownloadManager
@@ -20,7 +23,7 @@ storage = LibraryStorage(settings.db_path)
 searcher = AggregatedSearcher(mailto=settings.unpaywall_email)
 downloader = DownloadManager(settings, storage)
 
-mcp = FastMCP("ustc-paper-hub")
+mcp = _MCPServer("ustc-paper-hub")
 
 
 @mcp.tool()
@@ -150,7 +153,10 @@ def get_library_stats() -> dict:
 
 
 def run_mcp_stdio() -> None:
-    mcp.run(transport="stdio")
+    try:
+        mcp.run(transport="stdio")
+    except TypeError:
+        mcp.run()
 
 
 if __name__ == "__main__":
@@ -255,3 +261,56 @@ async def translate_academic_text(text: str, target_lang: str = "中文") -> dic
 
     translated, engine = await translate_text(text, settings, target_lang=target_lang)
     return {"translated": translated, "engine": engine}
+
+
+@mcp.tool()
+def annotate_pdf_by_quote(
+    paper_id: str,
+    page_num: int,
+    quote_text: str,
+    comment: str,
+    color: str = "yellow",
+) -> dict:
+    """
+    Locate an exact sentence/formula quote on a PDF page automatically and draw a colored highlight box
+    with your comment directly onto the PDF (visible live in the user's PDF reader and exported PDFs).
+    """
+    from .models import AnnotationCreate
+    from .parser import locate_text_bbox_in_pdf
+
+    paper = storage.get_paper(paper_id)
+    if not paper:
+        return {"error": f"未找到论文 {paper_id}"}
+    valid_color = color if color in ("yellow", "green", "blue", "pink") else "yellow"
+    bbox = None
+    if paper.local_pdf_path and Path(paper.local_pdf_path).exists():
+        bbox = locate_text_bbox_in_pdf(Path(paper.local_pdf_path), page_num, quote_text)
+
+    if bbox:
+        x, y, w, h = bbox
+        kind = "box"
+    else:
+        x, y, w, h = 0.92, 0.2, None, None
+        kind = "pin"
+
+    ann = storage.create_annotation(
+        paper.paper_id,
+        AnnotationCreate(
+            page_num=max(1, page_num),
+            kind=kind,  # type: ignore[arg-type]
+            color=valid_color,  # type: ignore[arg-type]
+            x=x,
+            y=y,
+            w=w,
+            h=h,
+            quote_text=quote_text,
+            comment=comment,
+        ),
+    )
+    if not ann:
+        return {"error": "创建批注失败"}
+    return {
+        "status": "annotated",
+        "matched_exact_bbox": bbox is not None,
+        "annotation": ann.model_dump(),
+    }

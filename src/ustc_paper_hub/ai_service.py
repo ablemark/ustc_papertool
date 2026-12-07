@@ -80,3 +80,64 @@ async def explain_academic_text(
         )
         resp.raise_for_status()
         return resp.json()["choices"][0]["message"]["content"].strip()
+
+
+async def ai_generate_page_annotations(
+    page_text: str,
+    settings: Settings,
+    paper_title: str = "",
+    instruction: str = "请挑出本页最核心的 2 到 4 处关键句子、方法或公式，给出精准的英文原文摘录和简洁中文批注。",
+) -> list[dict[str, str]]:
+    """Ask the configured LLM to return structured PDF annotations (exact quote + Chinese comment + color)."""
+    import json
+    import re
+
+    if not settings.llm_api_key.strip():
+        raise ValueError("尚未配置大模型 API Key，请先在首页「设置」填入 DeepSeek / Qwen / Gemini / Ollama 的 OpenAI 兼容接口。")
+
+    base = settings.llm_base_url.rstrip("/")
+    sys_prompt = (
+        "你是学术论文精读批注专家。请严格只输出一个 JSON 数组（不要 Markdown 代码块、不要多余解释），"
+        "数组包含 2 到 4 个对象，每个对象必须包含字段："
+        '{"quote": "必须是从原文逐字复制的连续短句(15到90字符，方便精确定位坐标)", '
+        '"comment": "简洁犀利的中文批注(20到80字)", '
+        '"color": "yellow|green|blue|pink 之一"}'
+    )
+    user_prompt = f"论文：{paper_title}\n要求：{instruction}\n\n本页原文：\n{page_text[:4500]}"
+
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        resp = await client.post(
+            f"{base}/chat/completions",
+            headers={
+                "Authorization": f"Bearer {settings.llm_api_key.strip()}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": settings.llm_model or "deepseek-chat",
+                "temperature": 0.2,
+                "messages": [
+                    {"role": "system", "content": sys_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            },
+        )
+        resp.raise_for_status()
+        raw = resp.json()["choices"][0]["message"]["content"].strip()
+
+    # Extract JSON array even if wrapped in ```json ... ```
+    m = re.search(r"\[[\s\S]*\]", raw)
+    if not m:
+        raise ValueError("大模型返回格式不是有效的 JSON 数组，请重试。")
+    items = json.loads(m.group(0))
+    cleaned: list[dict[str, str]] = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        quote = str(it.get("quote") or "").strip()
+        comment = str(it.get("comment") or "").strip()
+        color = str(it.get("color") or "yellow").strip().lower()
+        if color not in ("yellow", "green", "blue", "pink"):
+            color = "yellow"
+        if quote or comment:
+            cleaned.append({"quote": quote, "comment": comment, "color": color})
+    return cleaned

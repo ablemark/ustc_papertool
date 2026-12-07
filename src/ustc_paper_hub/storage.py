@@ -69,6 +69,7 @@ class LibraryStorage:
                     note_path TEXT,
                     note_content TEXT DEFAULT '',
                     in_library INTEGER DEFAULT 0,
+                    last_page INTEGER DEFAULT 1,
                     updated_at TEXT NOT NULL
                 );
 
@@ -117,6 +118,7 @@ class LibraryStorage:
                 ("note_path", "TEXT"),
                 ("note_content", "TEXT DEFAULT ''"),
                 ("in_library", "INTEGER DEFAULT 0"),
+                ("last_page", "INTEGER DEFAULT 1"),
             )
             for col_name, col_def in migrations:
                 if col_name not in cols:
@@ -169,6 +171,7 @@ class LibraryStorage:
             collection_id=row["collection_id"] if "collection_id" in keys else None,
             note_path=row["note_path"] if "note_path" in keys else None,
             in_library=bool(row["in_library"]) if "in_library" in keys else False,
+            last_page=int(row["last_page"]) if "last_page" in keys and row["last_page"] else 1,
         )
 
     # --- Collections ---
@@ -394,6 +397,7 @@ class LibraryStorage:
             req.collection_id if req.collection_id is not None else existing.collection_id
         )
         in_lib = req.in_library if req.in_library is not None else True
+        last_page = req.last_page if req.last_page is not None else existing.last_page
 
         with self._connect() as conn:
             conn.execute(
@@ -401,7 +405,7 @@ class LibraryStorage:
                 UPDATE papers SET
                     title = ?, authors_json = ?, year = ?, venue = ?, publisher = ?,
                     reading_status = ?, starred = ?, tags_json = ?, collection_id = ?,
-                    in_library = ?, updated_at = ?
+                    in_library = ?, last_page = ?, updated_at = ?
                 WHERE paper_id = ?
                 """,
                 (
@@ -415,6 +419,7 @@ class LibraryStorage:
                     json.dumps(tags, ensure_ascii=False),
                     collection_id,
                     int(in_lib),
+                    last_page,
                     now,
                     existing.paper_id,
                 ),

@@ -461,3 +461,126 @@ class TestV31ZoteroAnimeUI(unittest.TestCase):
         self.assertIn("btn-toggle-left", reader)
         self.assertIn("btn-toggle-right", reader)
         self.assertIn("thumb-list", reader)
+
+
+class TestPdfiumThreadSafety(unittest.TestCase):
+    def test_concurrent_multipage_pdf_render_never_crashes(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+        from ustc_paper_hub.parser import render_pdf_page_png
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_path = Path(tmp) / "multi.pdf"
+            writer = PdfWriter()
+            for _ in range(8):
+                writer.add_blank_page(width=300, height=400)
+            with pdf_path.open("wb") as f:
+                writer.write(f)
+
+            tasks = [(page, zoom) for page in range(1, 9) for zoom in (0.8, 1.8)]
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                results = list(pool.map(lambda args: render_pdf_page_png(pdf_path, args[0], args[1]), tasks))
+            self.assertEqual(len(results), 16)
+            for png in results:
+                self.assertTrue(png.startswith(b"\x89PNG"))
+
+
+class TestMCPPackagingFix(unittest.TestCase):
+    def test_mcp_version_pin_and_dual_compat(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn("mcp>=1.2.0,<2.0.0", pyproject)
+        mcp_src = (root / "src" / "ustc_paper_hub" / "mcp_server.py").read_text(encoding="utf-8")
+        self.assertIn("from mcp.server.mcpserver import MCPServer", mcp_src)
+        spec_src = (root / "ustc-paper-hub.spec").read_text(encoding="utf-8")
+        self.assertIn("collect_all('mcp')", spec_src)
+
+
+class TestV32AIDirectPDFAnnotation(unittest.TestCase):
+    @staticmethod
+    def _write_minimal_text_pdf(path: Path, line: str) -> None:
+        stream = f"BT /F1 12 Tf 50 500 Td ({line}) Tj ET".encode("ascii")
+        objs = [
+            b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+            b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+            b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 400 600] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n",
+            b"4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
+            f"5 0 obj << /Length {len(stream)} >> stream\n".encode("ascii") + stream + b"\nendstream endobj\n",
+        ]
+        out = bytearray(b"%PDF-1.4\n")
+        offsets = [0]
+        for o in objs:
+            offsets.append(len(out))
+            out.extend(o)
+        xref_pos = len(out)
+        out.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode("ascii"))
+        for off in offsets[1:]:
+            out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+        out.extend(f"trailer << /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii"))
+        path.write_bytes(bytes(out))
+
+    def test_locate_quote_bbox_and_export_annotated_pdf(self) -> None:
+        from pypdf import PdfReader
+        from ustc_paper_hub.models import Annotation
+        from ustc_paper_hub.parser import export_annotated_pdf, locate_text_bbox_in_pdf
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_path = Path(tmp) / "real_text.pdf"
+            self._write_minimal_text_pdf(pdf_path, "Pretrained cross-attention layers improve adaptation.")
+
+            bbox = locate_text_bbox_in_pdf(pdf_path, 1, "cross-attention layers")
+            self.assertIsNotNone(bbox)
+            assert bbox is not None
+            x, y, w, h = bbox
+            self.assertTrue(0.0 <= x < 1.0 and 0.0 <= y < 1.0 and w > 0.05 and h > 0.01)
+
+            ann = Annotation(
+                id=1,
+                paper_id="local:test",
+                page_num=1,
+                kind="box",
+                color="yellow",
+                x=x,
+                y=y,
+                w=w,
+                h=h,
+                quote_text="cross-attention layers",
+                comment="核心机制：跨注意力层",
+            )
+            out_bytes = export_annotated_pdf(pdf_path, [ann])
+            self.assertTrue(out_bytes.startswith(b"%PDF"))
+
+            out_path = Path(tmp) / "annotated.pdf"
+            out_path.write_bytes(out_bytes)
+            reader = PdfReader(str(out_path))
+            self.assertIn("/Annots", reader.pages[0])
+            self.assertGreaterEqual(len(reader.pages[0]["/Annots"]), 2)
+
+        mcp_src = (Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "mcp_server.py").read_text(encoding="utf-8")
+        self.assertIn("def annotate_pdf_by_quote", mcp_src)
+
+
+class TestV33NativeSelectAndResume(unittest.TestCase):
+    def test_page_spans_and_last_page_persistence(self) -> None:
+        from ustc_paper_hub.models import PaperUpdateRequest
+        from ustc_paper_hub.parser import get_pdf_page_spans
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            pdf_path = tmp_path / "spans.pdf"
+            TestV32AIDirectPDFAnnotation._write_minimal_text_pdf(pdf_path, "Direct selection on PDF works cleanly.")
+            spans = get_pdf_page_spans(pdf_path, 1)
+            self.assertGreaterEqual(len(spans), 1)
+            self.assertIn("Direct selection", str(spans[0]["text"]))
+
+            storage = LibraryStorage(tmp_path / "lib.db")
+            p = Paper(paper_id="doi:10.1000/resume", title="Resume Test", in_library=True)
+            storage.upsert_paper(p, in_library=True)
+            updated = storage.update_paper_meta(p.paper_id, PaperUpdateRequest(last_page=7))
+            self.assertIsNotNone(updated)
+            assert updated is not None
+            self.assertEqual(updated.last_page, 7)
+
+        reader = (Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "static" / "reader.html").read_text(encoding="utf-8")
+        self.assertIn("/api/pdf/page-spans", reader)
+        self.assertIn("ann-popover", reader)
+        self.assertIn("scheduleSaveLastPage", reader)
