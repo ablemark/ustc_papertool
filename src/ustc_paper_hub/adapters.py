@@ -158,3 +158,14 @@ def detect_human_intervention(url: str, page_text: str = "") -> Optional[str]:
     if any(m in low_url or m in low_text for m in captcha_markers):
         return "检测到出版商或知网人机验证，请在弹出的浏览器中手动完成验证。"
     return None
+
+
+STRICT_WAF_DOMAINS: tuple[str, ...] = (
+    "opticsjournal.net",
+    "researchgate.net",
+)
+
+
+def is_strict_waf_url(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return any(host == d or host.endswith(f".{d}") for d in STRICT_WAF_DOMAINS)

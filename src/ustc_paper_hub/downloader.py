@@ -8,13 +8,14 @@ import os
 import random
 import re
 import time
+import webbrowser
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urljoin
 
 import httpx
 
-from .adapters import detect_human_intervention, resolve_adapter
+from .adapters import detect_human_intervention, is_strict_waf_url, resolve_adapter
 from .config import Settings
 from .models import DownloadBatchResponse, DownloadItemResult, DownloadRequest, Paper
 from .parser import extract_pdf_to_markdown
@@ -175,8 +176,18 @@ class USTCBridgeDownloader:
                     page = context.pages[0] if context.pages else context.new_page()
                     page.on("download", _handle_download)
 
+                    if is_strict_waf_url(target_url):
+                        webbrowser.open(target_url)
+                        return False, "该站点存在强 WAF 风控，已自动用你的系统浏览器打开；下载 PDF 后点击卡片上的「绑定刚下载」即可一键入库。"
+
                     page.goto(target_url, wait_until="domcontentloaded", timeout=45000)
                     time.sleep(1.5)
+
+                    if is_strict_waf_url(page.url):
+                        final_url = page.url
+                        webbrowser.open(final_url)
+                        return False, "检测到强 WAF 站点（如 opticsjournal.net），已改用你的系统浏览器打开；下载后点击「绑定刚下载」即可自动归档。"
+
                     self._wait_if_manual_needed_sync(page)
 
                     if saved["ok"]:

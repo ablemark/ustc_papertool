@@ -161,3 +161,97 @@ if __name__ == "__main__":
 def get_paper_annotations(paper_id: str) -> list[dict]:
     """Read all PDF highlights and user comments saved in the full-screen reader for a paper."""
     return [a.model_dump() for a in storage.list_annotations(paper_id)]
+
+
+@mcp.tool()
+def create_collection(name: str) -> dict:
+    """Create a new research collection/folder in the user's library."""
+    return storage.create_collection(name).model_dump()
+
+
+@mcp.tool()
+def add_paper_annotation(
+    paper_id: str,
+    page_num: int,
+    quote_text: str = "",
+    comment: str = "",
+    color: str = "yellow",
+    kind: str = "highlight",
+    x: Optional[float] = None,
+    y: Optional[float] = None,
+    w: Optional[float] = None,
+    h: Optional[float] = None,
+) -> dict:
+    """
+    Add a PDF annotation (highlight, spatial box, or sticky pin) directly onto any page and position.
+    Coordinates x, y, w, h are normalized ratios in [0.0, 1.0].
+    """
+    from .models import AnnotationCreate
+
+    valid_color = color if color in ("yellow", "green", "blue", "pink") else "yellow"
+    valid_kind = kind if kind in ("highlight", "box", "pin") else "highlight"
+    ann = storage.create_annotation(
+        paper_id,
+        AnnotationCreate(
+            page_num=max(1, page_num),
+            kind=valid_kind,  # type: ignore[arg-type]
+            color=valid_color,  # type: ignore[arg-type]
+            x=x,
+            y=y,
+            w=w,
+            h=h,
+            quote_text=quote_text,
+            comment=comment,
+        ),
+    )
+    if not ann:
+        return {"error": f"未找到论文 {paper_id}"}
+    return ann.model_dump()
+
+
+@mcp.tool()
+def update_paper_annotation(
+    annotation_id: int,
+    comment: Optional[str] = None,
+    quote_text: Optional[str] = None,
+    color: Optional[str] = None,
+    x: Optional[float] = None,
+    y: Optional[float] = None,
+    w: Optional[float] = None,
+    h: Optional[float] = None,
+) -> dict:
+    """Edit an existing PDF annotation's comment, quote text, color, or normalized position."""
+    from .models import AnnotationUpdate
+
+    valid_color = color if color in ("yellow", "green", "blue", "pink") else None
+    updated = storage.update_annotation(
+        annotation_id,
+        AnnotationUpdate(
+            color=valid_color,  # type: ignore[arg-type]
+            quote_text=quote_text,
+            comment=comment,
+            x=x,
+            y=y,
+            w=w,
+            h=h,
+        ),
+    )
+    if not updated:
+        return {"error": f"未找到批注 {annotation_id}"}
+    return updated.model_dump()
+
+
+@mcp.tool()
+def delete_paper_annotation(annotation_id: int) -> dict:
+    """Delete a PDF annotation by its ID."""
+    ok = storage.delete_annotation(annotation_id)
+    return {"status": "deleted" if ok else "not_found", "annotation_id": annotation_id}
+
+
+@mcp.tool()
+async def translate_academic_text(text: str, target_lang: str = "中文") -> dict:
+    """Translate academic text using the configured LLM or free fallback translator."""
+    from .ai_service import translate_text
+
+    translated, engine = await translate_text(text, settings, target_lang=target_lang)
+    return {"translated": translated, "engine": engine}

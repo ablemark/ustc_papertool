@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -17,8 +18,9 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, 
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
+from .ai_service import explain_academic_text, translate_text
 from .config import Settings
-from .downloader import DownloadManager
+from .downloader import DownloadManager, build_safe_filename
 from .models import (
     Annotation,
     AnnotationCreate,
@@ -31,8 +33,10 @@ from .models import (
     NoteUpdateRequest,
     Paper,
     PaperUpdateRequest,
+    ExplainRequest,
     SearchRequest,
     SearchResponse,
+    TranslateRequest,
 )
 from .parser import extract_pdf_to_markdown, get_pdf_page_count, get_pdf_page_text, paper_to_bibtex, read_markdown_pages, render_pdf_page_png, search_pdf_text
 from .search import AggregatedSearcher
@@ -45,6 +49,9 @@ class UserSettingsUpdate(BaseModel):
     batch_confirm_threshold: Optional[int] = Field(default=None, ge=1, le=20)
     api_token: Optional[str] = None
     custom_pdf_dir: Optional[str] = None
+    llm_base_url: Optional[str] = None
+    llm_api_key: Optional[str] = None
+    llm_model: Optional[str] = None
 
 
 def open_path_in_os(path: Path) -> None:
@@ -100,7 +107,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     app = FastAPI(
         title="USTC Paper Hub Local API",
-        version="2.3.0",
+        version="3.0.0",
         description="Local-only academic paper search, download, management, PDF reader, notes, and AI MCP bridge.",
     )
 
@@ -123,6 +130,93 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Reader UI asset missing")
         return FileResponse(reader_html, media_type="text/html; charset=utf-8")
 
+    @app.get("/api/pdf/page-image", dependencies=[Depends(verify_token)])
+    def get_pdf_page_image_query(
+        paper_id: str = Query(...),
+        page_num: int = Query(default=1, ge=1),
+        zoom: float = Query(default=1.8, ge=0.8, le=3.0),
+    ) -> Response:
+        paper = storage.get_paper(unquote(paper_id))
+        if not paper or not paper.local_pdf_path or not Path(paper.local_pdf_path).exists():
+            raise HTTPException(status_code=404, detail="本地 PDF 文件不存在，请先下载。")
+        try:
+            png_bytes = render_pdf_page_png(Path(paper.local_pdf_path), page_num=page_num, zoom=zoom)
+        except IndexError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"PDF 渲染失败：{exc}") from exc
+        return Response(content=png_bytes, media_type="image/png")
+
+    @app.get("/api/pdf/page-text", dependencies=[Depends(verify_token)])
+    def get_pdf_page_text_query(
+        paper_id: str = Query(...),
+        page_num: int = Query(default=1, ge=1),
+    ) -> dict[str, object]:
+        paper = storage.get_paper(unquote(paper_id))
+        if not paper or not paper.local_pdf_path or not Path(paper.local_pdf_path).exists():
+            raise HTTPException(status_code=404, detail="本地 PDF 文件不存在，请先下载。")
+        return {"page_num": page_num, "text": get_pdf_page_text(Path(paper.local_pdf_path), page_num)}
+
+    @app.post("/api/papers/{paper_id:path}/attach-latest-download", dependencies=[Depends(verify_token)])
+    def attach_latest_download(paper_id: str) -> Paper:
+        """Bind the newest PDF downloaded in ~/Downloads to this paper, rename, and parse it."""
+        paper = storage.get_paper(unquote(paper_id))
+        if not paper:
+            raise HTTPException(status_code=404, detail="Paper not found")
+        downloads_dir = Path.home() / "Downloads"
+        if not downloads_dir.exists():
+            raise HTTPException(status_code=404, detail="未找到系统 Downloads 下载目录。")
+        pdfs = sorted(downloads_dir.glob("*.pdf"), key=lambda f: f.stat().st_mtime, reverse=True)
+        if not pdfs:
+            raise HTTPException(status_code=404, detail="系统 Downloads 目录中没有找到 PDF 文件，请先在浏览器里点下载。")
+
+        latest = pdfs[0]
+        raw = latest.read_bytes()
+        if not raw.startswith(b"%PDF"):
+            raise HTTPException(status_code=400, detail=f"最新文件 {latest.name} 不是有效的 PDF。")
+
+        cfg.ensure_dirs()
+        target_pdf = cfg.pdf_dir / build_safe_filename(paper)
+        shutil.copy2(latest, target_pdf)
+        sha256 = hashlib.sha256(raw).hexdigest()
+        md_path = cfg.md_dir / f"{target_pdf.stem}.md"
+        md_text = ""
+        try:
+            md_text = extract_pdf_to_markdown(target_pdf, md_path)
+        except Exception:
+            md_path = None
+
+        paper.local_pdf_path = str(target_pdf)
+        paper.local_md_path = str(md_path) if md_path else None
+        paper.sha256 = sha256
+        paper.in_library = True
+        storage.upsert_paper(paper, fulltext=md_text, in_library=True)
+        return storage.get_paper(paper.paper_id) or paper
+
+    @app.post("/api/ai/translate", dependencies=[Depends(verify_token)])
+    async def api_translate(req: TranslateRequest) -> dict[str, str]:
+        try:
+            translated, engine = await translate_text(req.text, cfg, target_lang=req.target_lang)
+            return {"translated": translated, "engine": engine}
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"翻译失败：{exc}") from exc
+
+    @app.post("/api/ai/explain", dependencies=[Depends(verify_token)])
+    async def api_explain(req: ExplainRequest) -> dict[str, str]:
+        paper = storage.get_paper(unquote(req.paper_id)) if req.paper_id else None
+        try:
+            answer = await explain_academic_text(
+                req.text,
+                cfg,
+                instruction=req.instruction,
+                paper_title=paper.title if paper else "",
+            )
+            return {"answer": answer}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"AI 解读失败：{exc}") from exc
+
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -138,6 +232,9 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             "pdf_dir": str(cfg.pdf_dir),
             "notes_dir": str(cfg.notes_dir),
             "has_api_token": bool(cfg.api_token),
+            "llm_base_url": cfg.llm_base_url,
+            "llm_model": cfg.llm_model,
+            "has_llm_key": bool(cfg.llm_api_key),
             "has_ustc_session": cfg.has_ustc_session(),
             "data_dir": str(cfg.data_dir),
         }

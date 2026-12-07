@@ -78,8 +78,13 @@ class LibraryStorage:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     paper_id TEXT NOT NULL,
                     page_num INTEGER NOT NULL DEFAULT 1,
+                    kind TEXT NOT NULL DEFAULT 'highlight',
                     color TEXT NOT NULL DEFAULT 'yellow',
-                    quote_text TEXT NOT NULL,
+                    x REAL,
+                    y REAL,
+                    w REAL,
+                    h REAL,
+                    quote_text TEXT NOT NULL DEFAULT '',
                     comment TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL
                 );
@@ -116,6 +121,16 @@ class LibraryStorage:
             for col_name, col_def in migrations:
                 if col_name not in cols:
                     conn.execute(f"ALTER TABLE papers ADD COLUMN {col_name} {col_def}")
+            ann_cols = {r["name"] for r in conn.execute("PRAGMA table_info(annotations)").fetchall()}
+            for col_name, col_def in (
+                ("kind", "TEXT NOT NULL DEFAULT 'highlight'"),
+                ("x", "REAL"),
+                ("y", "REAL"),
+                ("w", "REAL"),
+                ("h", "REAL"),
+            ):
+                if col_name not in ann_cols:
+                    conn.execute(f"ALTER TABLE annotations ADD COLUMN {col_name} {col_def}")
             # Promote already-downloaded or collected papers in legacy DBs to in_library=1
             conn.execute(
                 """
@@ -186,7 +201,25 @@ class LibraryStorage:
             conn.execute("UPDATE papers SET collection_id = NULL WHERE collection_id = ?", (collection_id,))
             conn.execute("DELETE FROM collections WHERE id = ?", (collection_id,))
 
-    # --- Annotations (PDF highlights & comments) ---
+    # --- Annotations (Spatial PDF boxes, pins, highlights & comments) ---
+    def _row_to_ann(self, r: sqlite3.Row) -> Annotation:
+        keys = set(r.keys())
+        kind = r["kind"] if "kind" in keys and r["kind"] in ("highlight", "box", "pin") else "highlight"
+        return Annotation(
+            id=int(r["id"]),
+            paper_id=r["paper_id"],
+            page_num=int(r["page_num"]),
+            kind=kind,  # type: ignore[arg-type]
+            color=r["color"],  # type: ignore[arg-type]
+            x=r["x"] if "x" in keys else None,
+            y=r["y"] if "y" in keys else None,
+            w=r["w"] if "w" in keys else None,
+            h=r["h"] if "h" in keys else None,
+            quote_text=r["quote_text"] or "",
+            comment=r["comment"] or "",
+            created_at=r["created_at"],
+        )
+
     def list_annotations(self, paper_id: str) -> list[Annotation]:
         existing = self.get_paper(paper_id)
         pid = existing.paper_id if existing else paper_id
@@ -195,18 +228,7 @@ class LibraryStorage:
                 "SELECT * FROM annotations WHERE paper_id = ? ORDER BY page_num ASC, id ASC",
                 (pid,),
             ).fetchall()
-            return [
-                Annotation(
-                    id=int(r["id"]),
-                    paper_id=r["paper_id"],
-                    page_num=int(r["page_num"]),
-                    color=r["color"],  # type: ignore[arg-type]
-                    quote_text=r["quote_text"],
-                    comment=r["comment"],
-                    created_at=r["created_at"],
-                )
-                for r in rows
-            ]
+            return [self._row_to_ann(r) for r in rows]
 
     def create_annotation(self, paper_id: str, req: AnnotationCreate) -> Optional[Annotation]:
         existing = self.get_paper(paper_id)
@@ -216,10 +238,22 @@ class LibraryStorage:
         with self._connect() as conn:
             cur = conn.execute(
                 """
-                INSERT INTO annotations (paper_id, page_num, color, quote_text, comment, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO annotations (paper_id, page_num, kind, color, x, y, w, h, quote_text, comment, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (existing.paper_id, req.page_num, req.color, req.quote_text.strip(), req.comment.strip(), now),
+                (
+                    existing.paper_id,
+                    req.page_num,
+                    req.kind,
+                    req.color,
+                    req.x,
+                    req.y,
+                    req.w,
+                    req.h,
+                    req.quote_text.strip(),
+                    req.comment.strip(),
+                    now,
+                ),
             )
             conn.execute("UPDATE papers SET in_library = 1, updated_at = ? WHERE paper_id = ?", (now, existing.paper_id))
             ann_id = int(cur.lastrowid)
@@ -227,7 +261,12 @@ class LibraryStorage:
             id=ann_id,
             paper_id=existing.paper_id,
             page_num=req.page_num,
+            kind=req.kind,
             color=req.color,
+            x=req.x,
+            y=req.y,
+            w=req.w,
+            h=req.h,
             quote_text=req.quote_text.strip(),
             comment=req.comment.strip(),
             created_at=now,
@@ -239,17 +278,18 @@ class LibraryStorage:
             if not row:
                 return None
             color = req.color if req.color is not None else row["color"]
+            quote_text = req.quote_text if req.quote_text is not None else row["quote_text"]
             comment = req.comment if req.comment is not None else row["comment"]
-            conn.execute("UPDATE annotations SET color = ?, comment = ? WHERE id = ?", (color, comment, ann_id))
-            return Annotation(
-                id=int(row["id"]),
-                paper_id=row["paper_id"],
-                page_num=int(row["page_num"]),
-                color=color,  # type: ignore[arg-type]
-                quote_text=row["quote_text"],
-                comment=comment,
-                created_at=row["created_at"],
+            x = req.x if req.x is not None else row["x"]
+            y = req.y if req.y is not None else row["y"]
+            w = req.w if req.w is not None else row["w"]
+            h = req.h if req.h is not None else row["h"]
+            conn.execute(
+                "UPDATE annotations SET color = ?, quote_text = ?, comment = ?, x = ?, y = ?, w = ?, h = ? WHERE id = ?",
+                (color, quote_text, comment, x, y, w, h, ann_id),
             )
+            updated_row = conn.execute("SELECT * FROM annotations WHERE id = ?", (ann_id,)).fetchone()
+            return self._row_to_ann(updated_row)
 
     def delete_annotation(self, ann_id: int) -> bool:
         with self._connect() as conn:

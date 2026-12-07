@@ -128,11 +128,19 @@ class LibraryStats(BaseModel):
     daily_limit: int
 
 
+AnnotationKind = Literal["highlight", "box", "pin"]
+
+
 class Annotation(BaseModel):
     id: int
     paper_id: str
     page_num: int = 1
+    kind: AnnotationKind = "highlight"
     color: Literal["yellow", "green", "blue", "pink"] = "yellow"
+    x: Optional[float] = None
+    y: Optional[float] = None
+    w: Optional[float] = None
+    h: Optional[float] = None
     quote_text: str = ""
     comment: str = ""
     created_at: str = ""
@@ -140,11 +148,32 @@ class Annotation(BaseModel):
 
 class AnnotationCreate(BaseModel):
     page_num: int = Field(default=1, ge=1)
+    kind: AnnotationKind = "highlight"
     color: Literal["yellow", "green", "blue", "pink"] = "yellow"
-    quote_text: str = Field(..., min_length=1)
+    x: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    y: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    w: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    h: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    quote_text: str = ""
     comment: str = ""
 
 
 class AnnotationUpdate(BaseModel):
     color: Optional[Literal["yellow", "green", "blue", "pink"]] = None
+    quote_text: Optional[str] = None
     comment: Optional[str] = None
+    x: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    y: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    w: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    h: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+
+
+class TranslateRequest(BaseModel):
+    text: str = Field(..., min_length=1)
+    target_lang: str = "中文"
+
+
+class ExplainRequest(BaseModel):
+    text: str = Field(..., min_length=1)
+    paper_id: Optional[str] = None
+    instruction: str = "请用清晰简洁的中文解释这段学术内容、核心结论或公式含义。"

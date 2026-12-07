@@ -367,7 +367,7 @@ class TestV21ReaderStudio(unittest.TestCase):
         self.assertTrue(reader.exists())
         text = reader.read_text(encoding="utf-8")
         self.assertIn("/annotations", text)
-        self.assertIn("/image?zoom=", text)
+        self.assertIn("/api/pdf/page-image?paper_id=", text)
         self.assertNotIn("<iframe", text)
 
 
@@ -404,7 +404,51 @@ class TestV23ReaderPro(unittest.TestCase):
 
         reader_html = (Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "static" / "reader.html").read_text(encoding="utf-8")
         self.assertIn("/pdf-search?q=", reader_html)
-        self.assertIn("new Image()", reader_html)
+        self.assertIn("IntersectionObserver", reader_html)
 
         index_html = (Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn("/open-source", index_html)
+
+
+class TestV24Fixes(unittest.TestCase):
+    def test_strict_waf_and_pypdfium2_raw_bundling(self) -> None:
+        from ustc_paper_hub.adapters import is_strict_waf_url
+
+        self.assertTrue(is_strict_waf_url("https://www.opticsjournal.net/Articles/OJa5e72269e052e684/FullText"))
+        self.assertFalse(is_strict_waf_url("https://www.nature.com/articles/s41586-024-07421-0"))
+
+        spec_src = (Path(__file__).resolve().parents[1] / "ustc-paper-hub.spec").read_text(encoding="utf-8")
+        self.assertIn("collect_all('pypdfium2_raw')", spec_src)
+
+
+class TestV30AIStudio(unittest.TestCase):
+    def test_spatial_annotations_and_mcp_editing_tools(self) -> None:
+        from ustc_paper_hub.models import AnnotationCreate, AnnotationUpdate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            storage = LibraryStorage(Path(tmp) / "lib.db")
+            p = Paper(paper_id="doi:10.1000/v3", title="Spatial Annotation Test", in_library=True)
+            storage.upsert_paper(p, in_library=True)
+
+            box = storage.create_annotation(
+                p.paper_id,
+                AnnotationCreate(page_num=2, kind="box", color="blue", x=0.1, y=0.2, w=0.5, h=0.15, comment="Core formula"),
+            )
+            self.assertIsNotNone(box)
+            assert box is not None
+            self.assertEqual(box.kind, "box")
+            self.assertAlmostEqual(box.x or 0.0, 0.1)
+
+            pin = storage.create_annotation(
+                p.paper_id,
+                AnnotationCreate(page_num=4, kind="pin", color="pink", x=0.75, y=0.33, comment="Check baseline"),
+            )
+            self.assertIsNotNone(pin)
+            assert pin is not None
+            updated = storage.update_annotation(pin.id, AnnotationUpdate(comment="Verified baseline", x=0.8))
+            self.assertEqual(updated.comment, "Verified baseline")
+            self.assertAlmostEqual(updated.x or 0.0, 0.8)
+
+        mcp_src = (Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "mcp_server.py").read_text(encoding="utf-8")
+        for tool_name in ("add_paper_annotation", "update_paper_annotation", "delete_paper_annotation", "translate_academic_text", "create_collection"):
+            self.assertIn(f"def {tool_name}", mcp_src)

@@ -37,6 +37,9 @@ PERSISTED_FIELDS = (
     "batch_confirm_threshold",
     "api_token",
     "custom_pdf_dir",
+    "llm_base_url",
+    "llm_api_key",
+    "llm_model",
 )
 
 
@@ -55,6 +58,11 @@ class Settings(BaseModel):
     api_host: str = Field(default_factory=lambda: _env_str("API_HOST", "127.0.0.1"))
     api_port: int = Field(default_factory=lambda: _env_int("API_PORT", 8765))
     api_token: str = Field(default_factory=lambda: _env_str("API_TOKEN", ""))
+
+    # OpenAI-compatible LLM & translation API (DeepSeek / Qwen / Gemini / Ollama)
+    llm_base_url: str = Field(default_factory=lambda: _env_str("LLM_BASE_URL", "https://api.deepseek.com/v1"))
+    llm_api_key: str = Field(default_factory=lambda: _env_str("LLM_API_KEY", ""))
+    llm_model: str = Field(default_factory=lambda: _env_str("LLM_MODEL", "deepseek-chat"))
 
     # USTC off-campus Shibboleth portal
     ustc_idp_portal_url: str = Field(default_factory=lambda: _env_str("USTC_IDP_PORTAL_URL", "https://idp.ustc.edu.cn/"))

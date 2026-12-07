@@ -396,6 +396,9 @@
       <div class="field"><label>PDF 下载保存目录（留空默认 ~/Documents/USTC_Paper_Hub/pdfs）</label><input id="set-pdf-dir" type="text" /></div>
       <div class="field"><label>单日下载上限</label><input id="set-daily-limit" type="number" min="1" max="200" /></div>
       <div class="field"><label>批量下载确认阈值</label><input id="set-batch-threshold" type="number" min="1" max="20" /></div>
+      <div class="field"><label>大模型 API Base URL（OpenAI 兼容，如 DeepSeek / Qwen / Ollama）</label><input id="set-llm-url" type="text" placeholder="https://api.deepseek.com/v1" /></div>
+      <div class="field"><label>大模型 API Key（选填，留空时翻译走免费接口）</label><input id="set-llm-key" type="password" placeholder="sk-..." /></div>
+      <div class="field"><label>大模型名称（如 deepseek-chat / qwen-plus）</label><input id="set-llm-model" type="text" placeholder="deepseek-chat" /></div>
       <div class="field"><label>本地 API Bearer Token（选填）</label><input id="set-token" type="password" /></div>
       <div class="modal-actions">
         <button class="btn" id="btn-settings-cancel">关闭</button>
@@ -555,6 +558,7 @@
                 <button class="btn xs" data-action="select" data-id="${escapeHtml(p.paper_id)}">右侧速览</button>
                 <button class="btn xs" data-action="open-pdf" data-id="${escapeHtml(p.paper_id)}" ${p.local_pdf_path ? "" : "disabled"}>外部打开</button>
                 <button class="btn xs" data-action="open-source" data-id="${escapeHtml(p.paper_id)}" ${(p.doi || p.oa_pdf_url || p.arxiv_id) ? "" : "disabled"} title="用系统浏览器打开原文页">原文页</button>
+                <button class="btn xs" data-action="attach-latest" data-id="${escapeHtml(p.paper_id)}" title="把系统 Downloads 目录中刚下载的最新 PDF 绑定到这篇论文">绑定刚下载</button>
                 <button class="btn xs" data-action="bibtex" data-id="${escapeHtml(p.paper_id)}">BibTeX</button>
               </div>
             </div>
@@ -659,7 +663,7 @@
       // Load clean offline Page-1 PNG preview (zero iframe PDF loop)
       if (p.local_pdf_path) {
         $("pdf-status-text").textContent = "第 1 页缩略预览（完整翻页请点「打开全屏精读页」）";
-        $("pdf-thumb").src = `/api/papers/${encodeURIComponent(p.paper_id)}/page/1/image?zoom=1.3`;
+        $("pdf-thumb").src = `/api/pdf/page-image?paper_id=${encodeURIComponent(p.paper_id)}&page_num=1&zoom=1.3`;
         $("pdf-thumb").style.display = "inline-block";
         $("pdf-empty-hint").style.display = "none";
       } else {
@@ -794,6 +798,17 @@
         try {
           const res = await apiFetch(`/api/papers/${encodeURIComponent(id)}/open-source`, { method: "POST" });
           showToast(`已在系统浏览器打开：${res.url}`);
+        } catch (err) { showToast(err.message); }
+        return;
+      }
+      if (action === "attach-latest") {
+        try {
+          const updated = await apiFetch(`/api/papers/${encodeURIComponent(id)}/attach-latest-download`, { method: "POST" });
+          const idx = state.papers.findIndex((x) => x.paper_id === id);
+          if (idx >= 0) state.papers[idx] = updated;
+          renderPapers();
+          loadGlobals();
+          showToast(`已绑定并解析最新 PDF：${updated.title}`);
         } catch (err) { showToast(err.message); }
         return;
       }
@@ -948,6 +963,9 @@
       $("set-pdf-dir").value = cfg.custom_pdf_dir || cfg.pdf_dir || "";
       $("set-daily-limit").value = cfg.daily_download_limit || 50;
       $("set-batch-threshold").value = cfg.batch_confirm_threshold || 3;
+      $("set-llm-url").value = cfg.llm_base_url || "https://api.deepseek.com/v1";
+      $("set-llm-model").value = cfg.llm_model || "deepseek-chat";
+      $("set-llm-key").value = "";
       $("set-token").value = localStorage.getItem("ustc_paper_token") || "";
       $("settings-modal").style.display = "flex";
     });
@@ -962,6 +980,9 @@
           custom_pdf_dir: $("set-pdf-dir").value.trim(),
           daily_download_limit: parseInt($("set-daily-limit").value || "50", 10),
           batch_confirm_threshold: parseInt($("set-batch-threshold").value || "3", 10),
+          llm_base_url: $("set-llm-url").value.trim(),
+          llm_model: $("set-llm-model").value.trim(),
+          ...($("set-llm-key").value.trim() ? { llm_api_key: $("set-llm-key").value.trim() } : {}),
           api_token: tokenVal,
         }),
       });

@@ -1,13 +1,17 @@
 # -*- mode: python ; coding: utf-8 -*-
+from PyInstaller.utils.hooks import collect_all
+
+pdfium_datas, pdfium_bins, pdfium_hidden = collect_all('pypdfium2')
+raw_datas, raw_bins, raw_hidden = collect_all('pypdfium2_raw')
 
 a = Analysis(
     ['src/ustc_paper_hub/desktop.py'],
     pathex=['src'],
-    binaries=[],
+    binaries=pdfium_bins + raw_bins,
     datas=[
         ('src/ustc_paper_hub/static/index.html', 'ustc_paper_hub/static'),
         ('src/ustc_paper_hub/static/reader.html', 'ustc_paper_hub/static'),
-    ],
+    ] + pdfium_datas + raw_datas,
     hiddenimports=[
         'uvicorn.logging',
         'uvicorn.loops',
@@ -30,8 +34,8 @@ a = Analysis(
         'ustc_paper_hub.downloader',
         'ustc_paper_hub.adapters',
         'ustc_paper_hub.mcp_server',
-        'pypdfium2',
-    ],
+        'ustc_paper_hub.ai_service',
+    ] + pdfium_hidden + raw_hidden,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
