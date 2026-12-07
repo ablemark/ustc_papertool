@@ -1,6 +1,6 @@
 [Setup]
 AppName=USTC Paper Hub
-AppVersion=1.1.0
+AppVersion=2.3.0
 AppPublisher=USTC Paper Hub
 DefaultDirName={autopf}\USTC Paper Hub
 DefaultGroupName=USTC Paper Hub

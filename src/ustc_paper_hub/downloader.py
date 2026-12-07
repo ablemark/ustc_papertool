@@ -86,11 +86,21 @@ class USTCBridgeDownloader:
                 "user_data_dir": str(self.settings.browser_profile_dir),
                 "headless": False,
                 "accept_downloads": accept_downloads,
+                "ignore_default_args": ["--enable-automation"],
+                "args": [
+                    "--disable-blink-features=AutomationControlled",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                ],
             }
             if channel:
                 kwargs["channel"] = channel
             try:
-                return playwright_obj.chromium.launch_persistent_context(**kwargs)
+                ctx = playwright_obj.chromium.launch_persistent_context(**kwargs)
+                ctx.add_init_script(
+                    "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
+                )
+                return ctx
             except Exception as exc:
                 last_err = exc
         raise RuntimeError(

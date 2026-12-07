@@ -8,12 +8,13 @@ import re
 import subprocess
 import sys
 import threading
+import webbrowser
 from pathlib import Path
 from typing import Optional
 from urllib.parse import unquote
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
 from .config import Settings
@@ -33,7 +34,7 @@ from .models import (
     SearchRequest,
     SearchResponse,
 )
-from .parser import extract_pdf_to_markdown, paper_to_bibtex, read_markdown_pages
+from .parser import extract_pdf_to_markdown, get_pdf_page_count, get_pdf_page_text, paper_to_bibtex, read_markdown_pages, render_pdf_page_png, search_pdf_text
 from .search import AggregatedSearcher
 from .storage import LibraryStorage
 
@@ -99,7 +100,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     app = FastAPI(
         title="USTC Paper Hub Local API",
-        version="2.1.0",
+        version="2.3.0",
         description="Local-only academic paper search, download, management, PDF reader, notes, and AI MCP bridge.",
     )
 
@@ -343,7 +344,73 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         paper = storage.get_paper(unquote(paper_id))
         if not paper or not paper.local_pdf_path or not Path(paper.local_pdf_path).exists():
             raise HTTPException(status_code=404, detail="本地 PDF 文件不存在，请先下载。")
-        return FileResponse(paper.local_pdf_path, media_type="application/pdf")
+        return FileResponse(
+            paper.local_pdf_path,
+            media_type="application/pdf",
+            headers={"Content-Disposition": "inline"},
+        )
+
+    @app.get("/api/papers/{paper_id:path}/pdf-info", dependencies=[Depends(verify_token)])
+    def get_paper_pdf_info(paper_id: str) -> dict[str, int]:
+        paper = storage.get_paper(unquote(paper_id))
+        if not paper or not paper.local_pdf_path or not Path(paper.local_pdf_path).exists():
+            raise HTTPException(status_code=404, detail="本地 PDF 文件不存在，请先下载。")
+        return {"num_pages": get_pdf_page_count(Path(paper.local_pdf_path))}
+
+    @app.get("/api/papers/{paper_id:path}/page/{page_num}/image", dependencies=[Depends(verify_token)])
+    def get_paper_page_image(
+        paper_id: str,
+        page_num: int,
+        zoom: float = Query(default=1.8, ge=0.8, le=3.0),
+    ) -> Response:
+        paper = storage.get_paper(unquote(paper_id))
+        if not paper or not paper.local_pdf_path or not Path(paper.local_pdf_path).exists():
+            raise HTTPException(status_code=404, detail="本地 PDF 文件不存在，请先下载。")
+        try:
+            png_bytes = render_pdf_page_png(Path(paper.local_pdf_path), page_num=page_num, zoom=zoom)
+        except IndexError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return Response(content=png_bytes, media_type="image/png")
+
+    @app.get("/api/papers/{paper_id:path}/page/{page_num}/text", dependencies=[Depends(verify_token)])
+    def get_paper_page_text_api(paper_id: str, page_num: int) -> dict[str, object]:
+        paper = storage.get_paper(unquote(paper_id))
+        if not paper or not paper.local_pdf_path or not Path(paper.local_pdf_path).exists():
+            raise HTTPException(status_code=404, detail="本地 PDF 文件不存在，请先下载。")
+        return {"page_num": page_num, "text": get_pdf_page_text(Path(paper.local_pdf_path), page_num)}
+
+    @app.get("/api/papers/{paper_id:path}/pdf-search", dependencies=[Depends(verify_token)])
+    def search_paper_pdf_api(
+        paper_id: str,
+        q: str = Query(..., min_length=1),
+    ) -> dict[str, object]:
+        paper = storage.get_paper(unquote(paper_id))
+        if not paper or not paper.local_pdf_path or not Path(paper.local_pdf_path).exists():
+            raise HTTPException(status_code=404, detail="本地 PDF 文件不存在，请先下载。")
+        matches = search_pdf_text(Path(paper.local_pdf_path), q)
+        return {
+            "query": q,
+            "total_pages": len(matches),
+            "total_hits": sum(int(m["count"]) for m in matches),
+            "matches": matches,
+        }
+
+    @app.post("/api/papers/{paper_id:path}/open-source", dependencies=[Depends(verify_token)])
+    def open_paper_source_url(paper_id: str) -> dict[str, str]:
+        paper = storage.get_paper(unquote(paper_id))
+        if not paper:
+            raise HTTPException(status_code=404, detail="Paper not found")
+        url = None
+        if paper.doi:
+            url = f"https://doi.org/{paper.doi}"
+        elif paper.oa_pdf_url:
+            url = paper.oa_pdf_url
+        elif paper.arxiv_id:
+            url = f"https://arxiv.org/abs/{paper.arxiv_id}"
+        if not url:
+            raise HTTPException(status_code=400, detail="该论文暂无可打开的 DOI 或原文链接。")
+        webbrowser.open(url)
+        return {"status": "opened", "url": url}
 
     @app.post("/api/papers/{paper_id:path}/open-pdf", dependencies=[Depends(verify_token)])
     def open_paper_pdf(paper_id: str) -> dict[str, str]:

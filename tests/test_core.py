@@ -367,4 +367,44 @@ class TestV21ReaderStudio(unittest.TestCase):
         self.assertTrue(reader.exists())
         text = reader.read_text(encoding="utf-8")
         self.assertIn("/annotations", text)
-        self.assertIn("pdfjsLib", text)
+        self.assertIn("/image?zoom=", text)
+        self.assertNotIn("<iframe", text)
+
+
+class TestV22Stability(unittest.TestCase):
+    def test_offline_pdf_png_render_and_stealth_flags(self) -> None:
+        from ustc_paper_hub.parser import get_pdf_page_count, render_pdf_page_png
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_path = Path(tmp) / "page.pdf"
+            writer = PdfWriter()
+            writer.add_blank_page(width=200, height=200)
+            with pdf_path.open("wb") as f:
+                writer.write(f)
+            self.assertEqual(get_pdf_page_count(pdf_path), 1)
+            png = render_pdf_page_png(pdf_path, 1, zoom=1.0)
+            self.assertTrue(png.startswith(b"\x89PNG"))
+
+        dl_src = (Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "downloader.py").read_text(encoding="utf-8")
+        self.assertIn("AutomationControlled", dl_src)
+        self.assertIn("--enable-automation", dl_src)
+
+
+class TestV23ReaderPro(unittest.TestCase):
+    def test_pdf_search_and_ui_wiring(self) -> None:
+        from ustc_paper_hub.parser import search_pdf_text
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_path = Path(tmp) / "empty.pdf"
+            writer = PdfWriter()
+            writer.add_blank_page(width=200, height=200)
+            with pdf_path.open("wb") as f:
+                writer.write(f)
+            self.assertEqual(search_pdf_text(pdf_path, "nonexistent"), [])
+
+        reader_html = (Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "static" / "reader.html").read_text(encoding="utf-8")
+        self.assertIn("/pdf-search?q=", reader_html)
+        self.assertIn("new Image()", reader_html)
+
+        index_html = (Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("/open-source", index_html)

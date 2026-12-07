@@ -30,11 +30,12 @@ a = Analysis(
         'ustc_paper_hub.downloader',
         'ustc_paper_hub.adapters',
         'ustc_paper_hub.mcp_server',
+        'pypdfium2',
     ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=['tkinter', 'matplotlib', 'numpy', 'pandas', 'scipy', 'PIL', 'pytest', 'IPython'],
+    excludes=['tkinter', 'matplotlib', 'numpy', 'pandas', 'scipy', 'pytest', 'IPython'],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
