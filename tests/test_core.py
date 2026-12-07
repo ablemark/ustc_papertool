@@ -452,3 +452,12 @@ class TestV30AIStudio(unittest.TestCase):
         mcp_src = (Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "mcp_server.py").read_text(encoding="utf-8")
         for tool_name in ("add_paper_annotation", "update_paper_annotation", "delete_paper_annotation", "translate_academic_text", "create_collection"):
             self.assertIn(f"def {tool_name}", mcp_src)
+
+
+class TestV31ZoteroAnimeUI(unittest.TestCase):
+    def test_zero_overlap_pdf_pages_and_zotero_rails(self) -> None:
+        reader = (Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "static" / "reader.html").read_text(encoding="utf-8")
+        self.assertIn("flex: 0 0 auto;", reader)
+        self.assertIn("btn-toggle-left", reader)
+        self.assertIn("btn-toggle-right", reader)
+        self.assertIn("thumb-list", reader)
