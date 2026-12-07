@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ustc-paper-hub"
-version = "4.0.2"
+version = "4.0.3"
 description = "Local academic paper search, OA/USTC Shibboleth download manager, Desktop Web UI, and AI MCP/REST bridge."
 readme = "README.md"
 requires-python = ">=3.10"

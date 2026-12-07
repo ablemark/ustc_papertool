@@ -698,3 +698,26 @@ class TestV402PanZoom(unittest.TestCase):
         self.assertIn('id="tool-pan"', reader)
         self.assertIn("margin: 0 auto;", reader)
         self.assertIn("pan-active", reader)
+
+
+class TestJSSyntaxIntegrity(unittest.TestCase):
+    def test_all_html_inline_scripts_valid_js(self) -> None:
+        import re
+        import shutil
+        import subprocess
+
+        static_dir = Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "static"
+        node = shutil.which("node")
+        for html_file in sorted(static_dir.glob("*.html")):
+            html = html_file.read_text(encoding="utf-8")
+            m = re.search(r"<script>([\s\S]*?)</script>", html)
+            self.assertIsNotNone(m, f"Missing script in {html_file.name}")
+            js = m.group(1)
+            # Ensure no raw newline inside double-quoted join("...") or simple strings
+            self.assertNotIn('.join("\n', js, f"Raw newline in double-quoted string in {html_file.name}")
+            if node:
+                with tempfile.TemporaryDirectory() as tmp:
+                    tmp_js = Path(tmp) / f"{html_file.stem}.js"
+                    tmp_js.write_text(js, encoding="utf-8")
+                    res = subprocess.run([node, "--check", str(tmp_js)], capture_output=True, text=True)
+                    self.assertEqual(res.returncode, 0, f"JS syntax error in {html_file.name}: {res.stderr}")
