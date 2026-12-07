@@ -9,16 +9,20 @@ import shutil
 import subprocess
 import sys
 import threading
+import io
 import webbrowser
+import zipfile
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 from urllib.parse import unquote
 
+import httpx
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
-from .ai_service import ai_generate_page_annotations, explain_academic_text, translate_text
+from .ai_service import translate_page_bilingual, translate_text
 from .config import Settings
 from .downloader import DownloadManager, build_safe_filename
 from .models import (
@@ -33,14 +37,26 @@ from .models import (
     NoteUpdateRequest,
     Paper,
     PaperUpdateRequest,
-    ExplainRequest,
     SearchRequest,
     SearchResponse,
     TranslateRequest,
 )
-from .parser import export_annotated_pdf, extract_pdf_to_markdown, get_pdf_page_count, get_pdf_page_spans, get_pdf_page_text, locate_text_bbox_in_pdf, paper_to_bibtex, read_markdown_pages, render_pdf_page_png, search_pdf_text
+from .parser import export_annotated_pdf, extract_glossary_offline, extract_page_paragraphs, extract_pdf_to_markdown, get_pdf_page_count, get_pdf_page_spans, get_pdf_page_text, locate_text_bbox_in_pdf, paper_to_bibtex, read_markdown_pages, render_pdf_page_png, search_pdf_text
 from .search import AggregatedSearcher
 from .storage import LibraryStorage
+from .workbuddy import build_collection_handoff_prompt, build_workbuddy_task_prompt, install_mcp_to_workbuddy, launch_workbuddy
+
+
+class CollectionHandoffRequest(BaseModel):
+    collection_id: int
+    task_type: str = "compare_matrix"
+
+
+class WorkBuddyHandoffRequest(BaseModel):
+    paper_id: str
+    task_type: str = "annotate_page"
+    page_num: int = Field(default=1, ge=1)
+    selected_text: str = ""
 
 
 class UserSettingsUpdate(BaseModel):
@@ -49,9 +65,7 @@ class UserSettingsUpdate(BaseModel):
     batch_confirm_threshold: Optional[int] = Field(default=None, ge=1, le=20)
     api_token: Optional[str] = None
     custom_pdf_dir: Optional[str] = None
-    llm_base_url: Optional[str] = None
-    llm_api_key: Optional[str] = None
-    llm_model: Optional[str] = None
+    workbuddy_exe_path: Optional[str] = None
 
 
 def open_path_in_os(path: Path) -> None:
@@ -107,7 +121,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     app = FastAPI(
         title="USTC Paper Hub Local API",
-        version="3.3.0",
+        version="4.0.2",
         description="Local-only academic paper search, download, management, PDF reader, notes, and AI MCP bridge.",
     )
 
@@ -201,72 +215,6 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"翻译失败：{exc}") from exc
 
-    @app.post("/api/ai/explain", dependencies=[Depends(verify_token)])
-    async def api_explain(req: ExplainRequest) -> dict[str, str]:
-        paper = storage.get_paper(unquote(req.paper_id)) if req.paper_id else None
-        try:
-            answer = await explain_academic_text(
-                req.text,
-                cfg,
-                instruction=req.instruction,
-                paper_title=paper.title if paper else "",
-            )
-            return {"answer": answer}
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"AI 解读失败：{exc}") from exc
-
-    @app.post("/api/papers/{paper_id:path}/ai-annotate-page", dependencies=[Depends(verify_token)])
-    async def api_ai_annotate_page(
-        paper_id: str,
-        page_num: int = Query(default=1, ge=1),
-        instruction: str = Query(default="请挑出本页最核心的 2 到 4 处关键句子、方法或公式，给出精准的英文原文摘录和简洁中文批注。"),
-    ) -> dict[str, object]:
-        paper = storage.get_paper(unquote(paper_id))
-        if not paper or not paper.local_pdf_path or not Path(paper.local_pdf_path).exists():
-            raise HTTPException(status_code=404, detail="本地 PDF 文件不存在，请先下载。")
-        pdf_path = Path(paper.local_pdf_path)
-        page_text = get_pdf_page_text(pdf_path, page_num)
-        if not page_text.strip():
-            raise HTTPException(status_code=400, detail="当前页未提取到可选文字，无法自动批注。")
-        try:
-            suggestions = await ai_generate_page_annotations(
-                page_text, cfg, paper_title=paper.title, instruction=instruction
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"AI 批注失败：{exc}") from exc
-
-        created: list[Annotation] = []
-        for idx, item in enumerate(suggestions):
-            bbox = locate_text_bbox_in_pdf(pdf_path, page_num, item["quote"]) if item["quote"] else None
-            if bbox:
-                x, y, w, h = bbox
-                kind = "box"
-            else:
-                # Fallback pin along right margin if quote wasn't matched verbatim
-                x, y, w, h = 0.92, min(0.85, 0.18 + idx * 0.18), None, None
-                kind = "pin"
-            ann = storage.create_annotation(
-                paper.paper_id,
-                AnnotationCreate(
-                    page_num=page_num,
-                    kind=kind,  # type: ignore[arg-type]
-                    color=item["color"],  # type: ignore[arg-type]
-                    x=x,
-                    y=y,
-                    w=w,
-                    h=h,
-                    quote_text=item["quote"] or f"[p.{page_num} AI 批注]",
-                    comment=item["comment"],
-                ),
-            )
-            if ann:
-                created.append(ann)
-        return {"created_count": len(created), "annotations": [a.model_dump() for a in created]}
-
     @app.get("/api/papers/{paper_id:path}/export-annotated-pdf", dependencies=[Depends(verify_token)])
     def api_export_annotated_pdf(paper_id: str) -> Response:
         paper = storage.get_paper(unquote(paper_id))
@@ -320,6 +268,139 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             raise HTTPException(status_code=500, detail="保存批注失败")
         return ann
 
+    @app.post("/api/papers/{paper_id:path}/bilingual-page", dependencies=[Depends(verify_token)])
+    async def api_bilingual_page(
+        paper_id: str,
+        page_num: int = Query(default=1, ge=1),
+    ) -> dict[str, object]:
+        paper = storage.get_paper(unquote(paper_id))
+        if not paper or not paper.local_pdf_path or not Path(paper.local_pdf_path).exists():
+            raise HTTPException(status_code=404, detail="本地 PDF 文件不存在。")
+        paragraphs = extract_page_paragraphs(Path(paper.local_pdf_path), page_num)
+        if not paragraphs:
+            raise HTTPException(status_code=400, detail="当前页未提取到可翻译的文本段落。")
+        try:
+            pairs, engine = await translate_page_bilingual(paragraphs, cfg, paper_title=paper.title)
+            return {"page_num": page_num, "engine": engine, "pairs": pairs}
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"双语翻译失败：{exc}") from exc
+
+    @app.post("/api/papers/{paper_id:path}/glossary", dependencies=[Depends(verify_token)])
+    def api_paper_glossary(paper_id: str) -> dict[str, object]:
+        paper = storage.get_paper(unquote(paper_id))
+        if not paper or not paper.local_pdf_path or not Path(paper.local_pdf_path).exists():
+            raise HTTPException(status_code=404, detail="本地 PDF 文件不存在。")
+        items = extract_glossary_offline(Path(paper.local_pdf_path))
+        return {"engine": "offline_regex", "items": items}
+
+    @app.post("/api/workbuddy/install-mcp", dependencies=[Depends(verify_token)])
+    def api_install_workbuddy_mcp() -> dict[str, object]:
+        entry = build_mcp_client_config(cfg)["mcpServers"]["ustc-paper-hub"]
+        try:
+            return install_mcp_to_workbuddy(entry)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"写入 WorkBuddy 配置失败：{exc}") from exc
+
+    @app.post("/api/workbuddy/handoff", dependencies=[Depends(verify_token)])
+    def api_workbuddy_handoff(req: WorkBuddyHandoffRequest) -> dict[str, object]:
+        paper = storage.get_paper(unquote(req.paper_id))
+        if not paper:
+            raise HTTPException(status_code=404, detail="Paper not found")
+        prompt = build_workbuddy_task_prompt(
+            paper,
+            task_type=req.task_type,
+            page_num=req.page_num,
+            selected_text=req.selected_text,
+        )
+        launched, msg = launch_workbuddy(cfg.workbuddy_exe_path)
+        return {"prompt": prompt, "launched": launched, "message": msg}
+
+    @app.post("/api/workbuddy/handoff-collection", dependencies=[Depends(verify_token)])
+    def api_workbuddy_handoff_collection(req: CollectionHandoffRequest) -> dict[str, object]:
+        cols = {c.id: c for c in storage.list_collections()}
+        col = cols.get(req.collection_id)
+        if not col:
+            raise HTTPException(status_code=404, detail="专题不存在")
+        papers = storage.list_papers(limit=50, collection_id=req.collection_id, library_only=True)
+        if not papers:
+            raise HTTPException(status_code=400, detail="当前专题下暂无论文，请先添加论文后再交给 WorkBuddy。")
+        prompt = build_collection_handoff_prompt(col.name, col.id, papers, task_type=req.task_type)
+        launched, msg = launch_workbuddy(cfg.workbuddy_exe_path)
+        return {"prompt": prompt, "launched": launched, "message": msg}
+
+    @app.get("/api/papers/{paper_id:path}/citations", dependencies=[Depends(verify_token)])
+    async def api_paper_citations(
+        paper_id: str,
+        direction: str = Query(default="references", pattern="^(references|cited_by)$"),
+        limit: int = Query(default=15, ge=1, le=30),
+    ) -> dict[str, object]:
+        paper = storage.get_paper(unquote(paper_id))
+        if not paper or not paper.doi:
+            raise HTTPException(status_code=400, detail="该论文缺少 DOI，无法查询 OpenAlex 引文关系。")
+        async with httpx.AsyncClient(
+            headers={"User-Agent": "ustc-paper-hub/4.0.0 (local-academic-assistant)"},
+            follow_redirects=True,
+        ) as client:
+            items = await searcher.openalex.get_citations(paper.doi, direction=direction, client=client, limit=limit)
+        for p in items:
+            storage.upsert_paper(p, in_library=False)
+        return {
+            "source_title": paper.title,
+            "direction": direction,
+            "total": len(items),
+            "papers": [p.model_dump() for p in items],
+        }
+
+    @app.get("/api/backup/export", dependencies=[Depends(verify_token)])
+    def api_export_backup() -> Response:
+        cfg.ensure_dirs()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            if cfg.db_path.exists():
+                zf.write(cfg.db_path, arcname="library.db")
+            if cfg.settings_file.exists():
+                zf.write(cfg.settings_file, arcname="settings.json")
+            if cfg.notes_dir.exists():
+                for nf in sorted(cfg.notes_dir.rglob("*.md")):
+                    zf.write(nf, arcname=f"notes/{nf.relative_to(cfg.notes_dir).as_posix()}")
+        stamp = datetime.now().strftime("%Y%m%d")
+        return Response(
+            content=buf.getvalue(),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="USTC-Paper-Hub-Backup-{stamp}.zip"'},
+        )
+
+    @app.post("/api/backup/restore", dependencies=[Depends(verify_token)])
+    async def api_restore_backup(file: UploadFile = File(...)) -> dict[str, object]:
+        cfg.ensure_dirs()
+        raw = await file.read()
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(raw))
+        except zipfile.BadZipFile as exc:
+            raise HTTPException(status_code=400, detail="请上传有效的备份 .zip 文件。") from exc
+
+        restored_files = 0
+        with zf:
+            for member in zf.infolist():
+                name = member.filename.replace("\\", "/")
+                if name.startswith("/") or ".." in name.split("/") or member.is_dir():
+                    continue
+                if name == "library.db":
+                    cfg.db_path.write_bytes(zf.read(member))
+                    storage._init_db()
+                    restored_files += 1
+                elif name == "settings.json":
+                    cfg.settings_file.write_bytes(zf.read(member))
+                    cfg.load_persisted()
+                    restored_files += 1
+                elif name.startswith("notes/") and name.endswith(".md"):
+                    rel = name[len("notes/") :]
+                    dest = cfg.notes_dir / rel
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(zf.read(member))
+                    restored_files += 1
+        return {"status": "restored", "restored_files": restored_files}
+
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -335,9 +416,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             "pdf_dir": str(cfg.pdf_dir),
             "notes_dir": str(cfg.notes_dir),
             "has_api_token": bool(cfg.api_token),
-            "llm_base_url": cfg.llm_base_url,
-            "llm_model": cfg.llm_model,
-            "has_llm_key": bool(cfg.llm_api_key),
+            "workbuddy_exe_path": cfg.workbuddy_exe_path,
             "has_ustc_session": cfg.has_ustc_session(),
             "data_dir": str(cfg.data_dir),
         }
@@ -468,9 +547,37 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     @app.post("/api/papers/{paper_id:path}/annotations", response_model=Annotation, dependencies=[Depends(verify_token)])
     def add_annotation(paper_id: str, req: AnnotationCreate) -> Annotation:
-        ann = storage.create_annotation(unquote(paper_id), req)
-        if not ann:
+        pid = unquote(paper_id)
+        paper = storage.get_paper(pid)
+        if not paper:
             raise HTTPException(status_code=404, detail="Paper not found")
+        x, y, w, h, kind = req.x, req.y, req.w, req.h, req.kind
+        if (x is None or y is None) and req.quote_text.strip() and paper.local_pdf_path and Path(paper.local_pdf_path).exists():
+            bbox = locate_text_bbox_in_pdf(Path(paper.local_pdf_path), req.page_num, req.quote_text)
+            if bbox:
+                x, y, w, h = bbox
+                kind = "box"
+        if x is None or y is None:
+            existing_on_page = [a for a in storage.list_annotations(paper.paper_id) if a.page_num == req.page_num]
+            x = 0.92
+            y = round(min(0.88, 0.14 + len(existing_on_page) * 0.09), 4)
+            kind = "pin"
+        ann = storage.create_annotation(
+            paper.paper_id,
+            AnnotationCreate(
+                page_num=req.page_num,
+                kind=kind,  # type: ignore[arg-type]
+                color=req.color,
+                x=x,
+                y=y,
+                w=w,
+                h=h,
+                quote_text=req.quote_text,
+                comment=req.comment,
+            ),
+        )
+        if not ann:
+            raise HTTPException(status_code=500, detail="保存批注失败")
         return ann
 
     @app.patch("/api/annotations/{ann_id}", response_model=Annotation, dependencies=[Depends(verify_token)])

@@ -37,9 +37,7 @@ PERSISTED_FIELDS = (
     "batch_confirm_threshold",
     "api_token",
     "custom_pdf_dir",
-    "llm_base_url",
-    "llm_api_key",
-    "llm_model",
+    "workbuddy_exe_path",
 )
 
 
@@ -59,10 +57,8 @@ class Settings(BaseModel):
     api_port: int = Field(default_factory=lambda: _env_int("API_PORT", 8765))
     api_token: str = Field(default_factory=lambda: _env_str("API_TOKEN", ""))
 
-    # OpenAI-compatible LLM & translation API (DeepSeek / Qwen / Gemini / Ollama)
-    llm_base_url: str = Field(default_factory=lambda: _env_str("LLM_BASE_URL", "https://api.deepseek.com/v1"))
-    llm_api_key: str = Field(default_factory=lambda: _env_str("LLM_API_KEY", ""))
-    llm_model: str = Field(default_factory=lambda: _env_str("LLM_MODEL", "deepseek-chat"))
+    # WorkBuddy desktop integration (optional explicit exe path; auto-detected if empty)
+    workbuddy_exe_path: str = Field(default_factory=lambda: _env_str("WORKBUDDY_EXE_PATH", ""))
 
     # USTC off-campus Shibboleth portal
     ustc_idp_portal_url: str = Field(default_factory=lambda: _env_str("USTC_IDP_PORTAL_URL", "https://idp.ustc.edu.cn/"))

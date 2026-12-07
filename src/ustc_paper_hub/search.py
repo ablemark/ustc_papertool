@@ -204,6 +204,51 @@ class OpenAlexClient:
         return papers
 
 
+
+    async def get_citations(
+        self, doi: str, direction: str, client: httpx.AsyncClient, limit: int = 15
+    ) -> list[Paper]:
+        """Snowball upstream references or downstream citing works via free OpenAlex API."""
+        norm = normalize_doi(doi)
+        if not norm:
+            return []
+        base_params = {"mailto": self.mailto} if self.mailto and "@" in self.mailto else {}
+        resp = await client.get(f"{self.BASE_URL}/https://doi.org/{norm}", params=base_params, timeout=18.0)
+        if resp.status_code != 200:
+            return []
+        work = resp.json()
+        work_id = (work.get("id") or "").rsplit("/", 1)[-1]
+        if not work_id:
+            return []
+
+        if direction == "cited_by":
+            params = {
+                **base_params,
+                "filter": f"cites:{work_id}",
+                "sort": "cited_by_count:desc",
+                "per-page": min(limit, 30),
+            }
+            r2 = await client.get(self.BASE_URL, params=params, timeout=18.0)
+            if r2.status_code != 200:
+                return []
+            return [p for item in r2.json().get("results", []) if (p := self._parse_item(item))]
+
+        # Upstream references
+        refs = [u.rsplit("/", 1)[-1] for u in (work.get("referenced_works") or [])[: min(limit, 25)]]
+        if not refs:
+            return []
+        params = {
+            **base_params,
+            "filter": f"openalex_id:{'|'.join(refs)}",
+            "sort": "cited_by_count:desc",
+            "per-page": len(refs),
+        }
+        r2 = await client.get(self.BASE_URL, params=params, timeout=18.0)
+        if r2.status_code != 200:
+            return []
+        return [p for item in r2.json().get("results", []) if (p := self._parse_item(item))]
+
+
 class SemanticScholarClient:
     BASE_URL = "https://api.semanticscholar.org/graph/v1/paper/search"
     FIELDS = "title,authors,year,venue,abstract,citationCount,externalIds,openAccessPdf"

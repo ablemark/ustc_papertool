@@ -584,3 +584,117 @@ class TestV33NativeSelectAndResume(unittest.TestCase):
         self.assertIn("/api/pdf/page-spans", reader)
         self.assertIn("ann-popover", reader)
         self.assertIn("scheduleSaveLastPage", reader)
+
+
+class TestV331AIAnnotationVisibility(unittest.TestCase):
+    def test_reader_renders_even_legacy_null_coords_and_mcp_sync_tool_exists(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        reader = (root / "src" / "ustc_paper_hub" / "static" / "reader.html").read_text(encoding="utf-8")
+        self.assertNotIn("if (a.x === null || a.y === null || a.x === undefined || a.y === undefined) continue;", reader)
+        self.assertIn("fallbackCounts", reader)
+        mcp_src = (root / "src" / "ustc_paper_hub" / "mcp_server.py").read_text(encoding="utf-8")
+        self.assertIn("def sync_annotations_to_pdf", mcp_src)
+
+
+class TestV34ReadingComprehension(unittest.TestCase):
+    def test_paragraphs_and_offline_glossary_and_ui_wiring(self) -> None:
+        from ustc_paper_hub.parser import extract_glossary_offline, extract_page_paragraphs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_path = Path(tmp) / "gloss.pdf"
+            TestV32AIDirectPDFAnnotation._write_minimal_text_pdf(
+                pdf_path,
+                "Mixture of Experts (MoE) scales Large Language Models (LLM) efficiently.",
+            )
+            paras = extract_page_paragraphs(pdf_path, 1)
+            self.assertEqual(len(paras), 1)
+            self.assertIn("Mixture of Experts", paras[0])
+
+            gloss = extract_glossary_offline(pdf_path)
+            terms = {g["term"] for g in gloss}
+            self.assertIn("MoE", terms)
+            self.assertIn("LLM", terms)
+
+        reader = (Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "static" / "reader.html").read_text(encoding="utf-8")
+        self.assertIn("/bilingual-page?page_num=", reader)
+        self.assertIn("/glossary", reader)
+        self.assertIn("pinCurrentPage", reader)
+
+
+class TestV35WorkBuddyBridge(unittest.TestCase):
+    def test_install_mcp_preserves_existing_servers_and_builds_handoff_prompt(self) -> None:
+        import json
+        from ustc_paper_hub.workbuddy import build_workbuddy_task_prompt, install_mcp_to_workbuddy
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mcp_json = Path(tmp) / "mcp.json"
+            mcp_json.write_text(json.dumps({"mcpServers": {"wecom": {"command": "uvx"}}}), encoding="utf-8")
+
+            res = install_mcp_to_workbuddy({"command": "USTC-Paper-Hub.exe", "args": ["--mcp"]}, target_path=mcp_json)
+            self.assertEqual(res["server_count"], 2)
+            saved = json.loads(mcp_json.read_text(encoding="utf-8"))
+            self.assertIn("wecom", saved["mcpServers"])
+            self.assertIn("ustc-paper-hub", saved["mcpServers"])
+
+        p = Paper(paper_id="doi:10.1109/cvpr.2024.0001", title="Diffusion Paper")
+        prompt = build_workbuddy_task_prompt(p, task_type="annotate_page", page_num=3)
+        self.assertIn("annotate_pdf_by_quote", prompt)
+        self.assertIn("doi:10.1109/cvpr.2024.0001", prompt)
+
+        reader = (Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "static" / "reader.html").read_text(encoding="utf-8")
+        self.assertIn("/api/workbuddy/handoff", reader)
+        index = (Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("/api/workbuddy/install-mcp", index)
+
+
+class TestV36CleanWorkBuddyFirst(unittest.TestCase):
+    def test_no_redundant_llm_api_key_fields(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        cfg_src = (root / "src" / "ustc_paper_hub" / "config.py").read_text(encoding="utf-8")
+        index_src = (root / "src" / "ustc_paper_hub" / "static" / "index.html").read_text(encoding="utf-8")
+        reader_src = (root / "src" / "ustc_paper_hub" / "static" / "reader.html").read_text(encoding="utf-8")
+        self.assertNotIn("llm_api_key", cfg_src)
+        self.assertNotIn("set-llm-key", index_src)
+        self.assertNotIn("btn-ai-annotate-page", reader_src)
+        self.assertIn("btn-wb-go", reader_src)
+
+
+class TestV40CompleteClosedLoop(unittest.TestCase):
+    def test_workbuddy_skill_install_and_collection_handoff_and_ui_wiring(self) -> None:
+        from ustc_paper_hub.workbuddy import build_collection_handoff_prompt, install_mcp_to_workbuddy
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            mcp_json = tmp_path / "mcp.json"
+            skill_md = tmp_path / "skills" / "ustc-paper-research" / "SKILL.md"
+            res = install_mcp_to_workbuddy(
+                {"command": "USTC-Paper-Hub.exe", "args": ["--mcp"]},
+                target_path=mcp_json,
+                skill_path=skill_md,
+            )
+            self.assertTrue(skill_md.exists())
+            self.assertIn("name: ustc-paper-research", skill_md.read_text(encoding="utf-8"))
+            self.assertEqual(res["skill_path"], str(skill_md))
+
+        p1 = Paper(paper_id="doi:10.1109/cvpr.2024.0001", title="Paper One", year=2024, publisher="IEEE Xplore")
+        prompt = build_collection_handoff_prompt("Diffusion", 1, [p1], task_type="group_meeting")
+        self.assertIn("组会汇报", prompt)
+        self.assertIn("doi:10.1109/cvpr.2024.0001", prompt)
+
+        root = Path(__file__).resolve().parents[1]
+        index_html = (root / "src" / "ustc_paper_hub" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("/api/workbuddy/handoff-collection", index_html)
+        self.assertIn("/citations?direction=", index_html)
+        self.assertIn("/api/backup/export", index_html)
+        self.assertIn("/api/backup/restore", index_html)
+
+        mcp_src = (root / "src" / "ustc_paper_hub" / "mcp_server.py").read_text(encoding="utf-8")
+        self.assertIn("def get_paper_citations", mcp_src)
+
+
+class TestV402PanZoom(unittest.TestCase):
+    def test_hand_pan_tool_and_no_left_clipping(self) -> None:
+        reader = (Path(__file__).resolve().parents[1] / "src" / "ustc_paper_hub" / "static" / "reader.html").read_text(encoding="utf-8")
+        self.assertIn('id="tool-pan"', reader)
+        self.assertIn("margin: 0 auto;", reader)
+        self.assertIn("pan-active", reader)

@@ -174,8 +174,3 @@ class TranslateRequest(BaseModel):
     text: str = Field(..., min_length=1)
     target_lang: str = "中文"
 
-
-class ExplainRequest(BaseModel):
-    text: str = Field(..., min_length=1)
-    paper_id: Optional[str] = None
-    instruction: str = "请用清晰简洁的中文解释这段学术内容、核心结论或公式含义。"

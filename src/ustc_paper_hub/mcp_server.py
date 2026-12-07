@@ -193,9 +193,22 @@ def add_paper_annotation(
     Coordinates x, y, w, h are normalized ratios in [0.0, 1.0].
     """
     from .models import AnnotationCreate
+    from .parser import locate_text_bbox_in_pdf
 
     valid_color = color if color in ("yellow", "green", "blue", "pink") else "yellow"
     valid_kind = kind if kind in ("highlight", "box", "pin") else "highlight"
+    paper = storage.get_paper(paper_id)
+    if (x is None or y is None) and paper and paper.local_pdf_path and Path(paper.local_pdf_path).exists() and quote_text.strip():
+        bbox = locate_text_bbox_in_pdf(Path(paper.local_pdf_path), max(1, page_num), quote_text)
+        if bbox:
+            x, y, w, h = bbox
+            valid_kind = "box"
+    if x is None or y is None:
+        existing_on_page = [a for a in storage.list_annotations(paper_id) if a.page_num == max(1, page_num)]
+        x = 0.92
+        y = round(min(0.88, 0.14 + len(existing_on_page) * 0.09), 4)
+        valid_kind = "pin"
+
     ann = storage.create_annotation(
         paper_id,
         AnnotationCreate(
@@ -314,3 +327,38 @@ def annotate_pdf_by_quote(
         "matched_exact_bbox": bbox is not None,
         "annotation": ann.model_dump(),
     }
+
+
+@mcp.tool()
+def sync_annotations_to_pdf(paper_id: str) -> dict:
+    """Burn all saved highlights and AI comments into a standard *_annotated.pdf file in the user's PDF folder."""
+    from .parser import export_annotated_pdf
+
+    paper = storage.get_paper(paper_id)
+    if not paper or not paper.local_pdf_path or not Path(paper.local_pdf_path).exists():
+        return {"error": f"未找到论文 {paper_id} 的本地 PDF 文件。"}
+    src = Path(paper.local_pdf_path)
+    anns = storage.list_annotations(paper.paper_id)
+    out_bytes = export_annotated_pdf(src, anns)
+    out_path = src.with_name(f"{src.stem}_annotated.pdf")
+    out_path.write_bytes(out_bytes)
+    return {"status": "saved", "annotated_pdf_path": str(out_path), "annotation_count": len(anns)}
+
+
+@mcp.tool()
+async def get_paper_citations(paper_id: str, direction: str = "references", limit: int = 15) -> dict:
+    """Snowball upstream references ('references') or downstream citing works ('cited_by') via OpenAlex."""
+    import httpx
+
+    paper = storage.get_paper(paper_id)
+    if not paper or not paper.doi:
+        return {"error": f"论文 {paper_id} 缺少 DOI，无法查引文。"}
+    valid_dir = "cited_by" if direction == "cited_by" else "references"
+    async with httpx.AsyncClient(
+        headers={"User-Agent": "ustc-paper-hub/4.0.0 (local-academic-assistant)"},
+        follow_redirects=True,
+    ) as client:
+        items = await searcher.openalex.get_citations(paper.doi, direction=valid_dir, client=client, limit=min(limit, 30))
+    for p in items:
+        storage.upsert_paper(p, in_library=False)
+    return {"source_title": paper.title, "direction": valid_dir, "papers": [p.model_dump() for p in items]}

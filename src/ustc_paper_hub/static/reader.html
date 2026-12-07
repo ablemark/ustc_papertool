@@ -152,14 +152,17 @@
       padding: 22px 20px 60px;
       display: flex;
       flex-direction: column;
-      align-items: center;
+      align-items: flex-start;
       gap: 22px;
     }
+    .pdf-stage.pan-ready { cursor: grab; }
+    .pdf-stage.pan-active { cursor: grabbing; user-select: none; }
     .pdf-stage.night-mode .page-img { filter: invert(0.88) hue-rotate(180deg); }
 
     /* CRITICAL FIX: flex: 0 0 auto prevents vertical squashing/overlapping between consecutive pages! */
     .page-card {
       flex: 0 0 auto;
+      margin: 0 auto;
       position: relative;
       background: #ffffff;
       box-shadow: 0 6px 22px rgba(39, 35, 58, 0.14);
@@ -284,6 +287,36 @@
 
     .sel-popover { position: fixed; z-index: 70; background: #221c38; color: #fff; padding: 6px 8px; border-radius: 10px; display: none; align-items: center; gap: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32); font-size: 12px; }
     .pop-btn { border: none; background: rgba(255,255,255,0.16); color: #fff; padding: 3px 8px; border-radius: 6px; cursor: pointer; font-size: 11.5px; }
+    .bilingual-panel, .glossary-panel, .pin-panel {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 13px;
+    }
+    .bi-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      background: var(--surface-solid);
+    }
+    .bi-en { font-size: 12px; color: var(--text-muted); margin-bottom: 6px; line-height: 1.5; }
+    .bi-zh { font-size: 13.5px; color: var(--text); font-weight: 500; line-height: 1.65; }
+    .gloss-item {
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 10px;
+      background: var(--surface-solid);
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .gloss-term { font-weight: 700; color: var(--pink); font-family: ui-monospace, monospace; font-size: 12.5px; }
+    .pin-img { width: 100%; border-radius: 8px; border: 1px solid var(--border); background: #fff; display: block; }
+
     .toast { position: fixed; bottom: 18px; right: 18px; background: linear-gradient(135deg, #2b2246, #432d6b); color: #fff; padding: 9px 15px; border-radius: 12px; font-size: 12.5px; display: none; z-index: 80; max-width: 420px; }
   </style>
 </head>
@@ -305,7 +338,8 @@
         <option value="1120">150%</option>
         <option value="1360">180%</option>
       </select>
-      <button class="btn active-tool" id="tool-view" title="浏览模式 (1)">👆 浏览</button>
+      <button class="btn active-tool" id="tool-view" title="划词浏览模式 (1)">👆 划词</button>
+      <button class="btn" id="tool-pan" title="抓手拖动模式 (4)，或任意模式下按住空格/中键拖动">✋ 拖动</button>
       <button class="btn" id="tool-box" title="任意位置框选高亮 (2)">🖍 框选</button>
       <button class="btn" id="tool-pin" title="任意位置图钉便签 (3)">📌 便签</button>
       <div class="color-dots" id="color-dots" title="切换批注颜色">
@@ -314,7 +348,10 @@
         <span class="cdot blue" data-color="blue"></span>
         <span class="cdot pink" data-color="pink"></span>
       </div>
-      <button class="btn primary" id="btn-ai-annotate-page" title="让 AI 直接在本页 PDF 上精准框选重点并写中文批注">✨ AI批注本页</button>
+      <button class="btn" id="btn-pin-cur-page" title="把当前图表页钉在右侧小窗，方便翻到后面跨页对照看图/表">📌 钉住本页</button>
+      <button class="btn" id="btn-bilingual-now" title="把当前页整页翻译为中英双语对照">🌐 双语</button>
+      <select id="wb-task-select" title="选择交给 WorkBuddy 执行的任务"><option value="annotate_page">🚀 WB:批注本页</option><option value="review_and_gaps">🚀 WB:审稿挖Idea</option><option value="code_from_paper">🚀 WB:转PyTorch代码</option></select>
+      <button class="btn primary" id="btn-wb-go" title="复制任务指令并直接唤起 WorkBuddy 执行">交给 WorkBuddy</button>
       <button class="btn" id="btn-toggle-text">本页文字</button>
       <form id="pdf-search-form" style="display:inline-flex;gap:3px;">
         <input id="pdf-search-input" type="text" placeholder="全文搜..." style="width:92px;" />
@@ -364,7 +401,10 @@
           <button class="tab-btn active" data-tab="edit">精读笔记</button>
           <button class="tab-btn" data-tab="preview">预览</button>
           <button class="tab-btn" data-tab="annotations">批注 (<span id="ann-count">0</span>)</button>
-          <button class="tab-btn" data-tab="ai">翻译/AI</button>
+          <button class="tab-btn" data-tab="bilingual">双语</button>
+          <button class="tab-btn" data-tab="glossary">术语表</button>
+          <button class="tab-btn" data-tab="pinned">钉住页</button>
+          <button class="tab-btn" data-tab="ai">译文</button>
         </div>
         <span class="save-status" id="save-status">已就绪</span>
       </div>
@@ -383,12 +423,44 @@
         <textarea id="note-input" class="note-input" placeholder="✨ 在这里写 Markdown 精读笔记（Ctrl+S 立即保存，自动同步本地 notes/*.md）..."></textarea>
         <div id="note-preview" class="note-preview"></div>
         <div id="ann-list" class="ann-list"></div>
+        <div id="bilingual-panel" class="bilingual-panel">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span id="bi-status" style="font-size:12px;color:var(--text-muted);">点击右侧按钮将当前页译为中英对照</span>
+            <div style="display:flex;gap:5px;">
+              <button class="btn primary" id="btn-bi-refresh">翻译当前页</button>
+              <button class="btn" id="btn-bi-to-note" disabled>存进笔记</button>
+            </div>
+          </div>
+          <div id="bi-list" style="display:flex;flex-direction:column;gap:9px;"></div>
+        </div>
+
+        <div id="glossary-panel" class="glossary-panel">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <input id="gloss-filter" type="text" placeholder="速查符号或缩写..." style="flex:1;min-width:110px;" />
+            <button class="btn primary" id="btn-gen-gloss">提取术语表</button>
+            <button class="btn" id="btn-gloss-to-note" disabled>存进笔记</button>
+          </div>
+          <div id="gloss-status" style="font-size:11.5px;color:var(--text-muted);">支持离线提取英文缩写；配置大模型 Key 后可同时提取数学符号与公式变量含义。</div>
+          <div id="gloss-list" style="display:flex;flex-direction:column;gap:7px;"></div>
+        </div>
+
+        <div id="pin-panel" class="pin-panel">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span id="pin-label" style="font-size:12px;font-weight:700;">尚未钉住任何图表页</span>
+            <div style="display:flex;gap:5px;">
+              <button class="btn primary" id="btn-pin-here">钉住当前页</button>
+              <button class="btn" id="btn-pin-jump" disabled>跳回该页</button>
+              <button class="btn" id="btn-pin-clear" disabled>取消</button>
+            </div>
+          </div>
+          <div id="pin-hint" style="font-size:12px;color:var(--text-muted);text-align:center;padding:28px 10px;">读实验分析时，把 Figure / Table 所在页点「📌 钉住本页」固定在这里，左侧就能自由翻页对照看图！</div>
+          <img id="pin-img" class="pin-img" style="display:none;" alt="Pinned Page" />
+        </div>
         <div id="ai-panel" class="ai-panel">
-          <div style="margin-bottom:8px;font-size:12px;color:var(--text-muted);">粘贴或划选论文段落，一键翻译或让大模型深度解读（未填 Key 默认走免费翻译）：</div>
+          <div style="margin-bottom:8px;font-size:12px;color:var(--text-muted);">零配置免费翻译（深度公式解读、全文批注与写代码请点顶部「交给 WorkBuddy」）：</div>
           <textarea id="ai-input" rows="5" style="width:100%;border:1px solid var(--border);border-radius:10px;padding:8px;font-size:13px;background:var(--surface-solid);color:var(--text);" placeholder="粘贴英文段落或公式..."></textarea>
           <div style="display:flex;gap:6px;margin:8px 0;flex-wrap:wrap;">
             <button class="btn primary" id="btn-do-translate">翻译为中文</button>
-            <button class="btn" id="btn-do-explain">AI 深度解读</button>
             <button class="btn" id="btn-ai-to-note" disabled>追加进笔记</button>
           </div>
           <div id="ai-output" style="background:var(--surface-muted);border-radius:10px;padding:12px;min-height:140px;white-space:pre-wrap;font-size:13px;">结果将显示在这里...</div>
@@ -403,7 +475,7 @@
     <span class="cdot blue" data-pop-color="blue"></span>
     <span class="cdot pink" data-pop-color="pink"></span>
     <button class="pop-btn" id="btn-sel-translate">翻译</button>
-    <button class="pop-btn" id="btn-sel-explain">AI解读</button>
+    <button class="pop-btn" id="btn-sel-wb">🚀 WorkBuddy</button>
     <button class="pop-btn" id="btn-sel-quote">摘录</button>
   </div>
   <!-- In-place floating annotation edit bubble -->
@@ -424,7 +496,7 @@
       <div style="display:flex;gap:4px;">
         <button class="btn primary" id="btn-ap-save" style="padding:4px 9px;font-size:11.5px;">保存</button>
         <button class="btn" id="btn-ap-trans" style="padding:4px 7px;font-size:11.5px;">翻译</button>
-        <button class="btn" id="btn-ap-ask" style="padding:4px 7px;font-size:11.5px;">追问AI</button>
+        <button class="btn" id="btn-ap-wb" style="padding:4px 7px;font-size:11.5px;">🚀 WB</button>
       </div>
       <button class="btn" id="btn-ap-del" style="padding:4px 7px;font-size:11.5px;color:#e11d48;">删除</button>
     </div>
@@ -496,6 +568,9 @@
       $("note-input").style.display = tabName === "edit" ? "block" : "none";
       $("note-preview").style.display = tabName === "preview" ? "block" : "none";
       $("ann-list").style.display = tabName === "annotations" ? "flex" : "none";
+      $("bilingual-panel").style.display = tabName === "bilingual" ? "flex" : "none";
+      $("glossary-panel").style.display = tabName === "glossary" ? "flex" : "none";
+      $("pin-panel").style.display = tabName === "pinned" ? "flex" : "none";
       $("ai-panel").style.display = tabName === "ai" ? "block" : "none";
       $("editor-toolbar").style.display = (tabName === "edit" || tabName === "preview") ? "flex" : "none";
       if (tabName === "preview") renderMarkdownPreview();
@@ -503,7 +578,8 @@
 
     function setTool(tool) {
       state.tool = tool;
-      ["view", "box", "pin"].forEach((t) => $(`tool-${t}`).classList.toggle("active-tool", t === tool));
+      ["view", "pan", "box", "pin"].forEach((t) => $(`tool-${t}`).classList.toggle("active-tool", t === tool));
+      $("pdf-stage").classList.toggle("pan-ready", tool === "pan");
       document.querySelectorAll(".text-layer").forEach((tl) => tl.classList.toggle("disabled", tool !== "view"));
       document.querySelectorAll(".ann-overlay").forEach((ov) => {
         ov.classList.remove("mode-box", "mode-pin");
@@ -515,6 +591,11 @@
     function applyPageWidths() {
       document.querySelectorAll(".page-card").forEach((card) => {
         card.style.width = `${state.pageWidthPx}px`;
+        const cardH = card.clientHeight || (state.pageWidthPx * 1.414);
+        card.querySelectorAll(".pdf-span").forEach((sp) => {
+          const hRatio = parseFloat(sp.dataset.h || "0.015");
+          sp.style.fontSize = `${Math.max(8, Math.round(hRatio * cardH * 0.92))}px`;
+        });
       });
     }
 
@@ -668,20 +749,31 @@
     }
 
     function renderAllPageOverlays() {
-      document.querySelectorAll(".text-layer").forEach((tl) => tl.classList.toggle("disabled", tool !== "view"));
       document.querySelectorAll(".ann-overlay").forEach((ov) => { ov.innerHTML = ""; });
+      const fallbackCounts = {};
       for (const a of state.annotations) {
-        if (a.x === null || a.y === null || a.x === undefined || a.y === undefined) continue;
         const ov = document.querySelector(`.ann-overlay[data-overlay-page="${a.page_num}"]`);
         if (!ov) continue;
+        let ax = a.x, ay = a.y;
+        const hasBox = ax !== null && ax !== undefined && ay !== null && ay !== undefined && a.w && a.h && a.kind !== "pin";
+        if (ax === null || ax === undefined || ay === null || ay === undefined) {
+          const idx = fallbackCounts[a.page_num] || 0;
+          fallbackCounts[a.page_num] = idx + 1;
+          ax = 0.93;
+          ay = Math.min(0.88, 0.14 + idx * 0.09);
+        }
         const el = document.createElement("div");
-        if (a.kind === "pin" || !a.w || !a.h) {
+        if (!hasBox) {
           el.className = `ann-pin ${a.color}`;
-          el.style.left = `${a.x * 100}%`; el.style.top = `${a.y * 100}%`; el.textContent = "✎";
+          el.style.left = `${ax * 100}%`;
+          el.style.top = `${ay * 100}%`;
+          el.textContent = "✎";
         } else {
           el.className = `ann-box ${a.color}`;
-          el.style.left = `${a.x * 100}%`; el.style.top = `${a.y * 100}%`;
-          el.style.width = `${a.w * 100}%`; el.style.height = `${a.h * 100}%`;
+          el.style.left = `${ax * 100}%`;
+          el.style.top = `${ay * 100}%`;
+          el.style.width = `${a.w * 100}%`;
+          el.style.height = `${a.h * 100}%`;
         }
         el.title = a.comment || a.quote_text || `p.${a.page_num}`;
         el.addEventListener("click", (e) => {
@@ -746,20 +838,6 @@
         const res = await apiFetch("/api/ai/translate", { method: "POST", body: JSON.stringify({ text, target_lang: "中文" }) });
         state.aiLastResult = res.translated;
         $("ai-output").textContent = `${res.translated}\n\n（引擎：${res.engine}）`;
-        $("btn-ai-to-note").disabled = false;
-      } catch (err) { $("ai-output").textContent = err.message; }
-    }
-
-    async function runExplain(text) {
-      $("right-pane").classList.remove("collapsed");
-      switchStudioTab("ai");
-      $("ai-input").value = text;
-      $("ai-output").textContent = "✨ AI 正在解读...";
-      $("btn-ai-to-note").disabled = true;
-      try {
-        const res = await apiFetch("/api/ai/explain", { method: "POST", body: JSON.stringify({ text, paper_id: paperId }) });
-        state.aiLastResult = res.answer;
-        $("ai-output").textContent = res.answer;
         $("btn-ai-to-note").disabled = false;
       } catch (err) { $("ai-output").textContent = err.message; }
     }
@@ -864,7 +942,6 @@
       });
     });
     $("btn-sel-translate").addEventListener("click", () => { $("sel-popover").style.display = "none"; runTranslate(state.selText); });
-    $("btn-sel-explain").addEventListener("click", () => { $("sel-popover").style.display = "none"; runExplain(state.selText); });
     $("btn-sel-quote").addEventListener("click", () => { $("sel-popover").style.display = "none"; insertIntoNote(`\n> [p.${state.curPage}] ${state.selText}\n\n`); switchStudioTab("edit"); });
 
     $("pdf-search-form").addEventListener("submit", async (e) => {
@@ -900,7 +977,6 @@
     });
 
     $("btn-do-translate").addEventListener("click", () => runTranslate($("ai-input").value));
-    $("btn-do-explain").addEventListener("click", () => runExplain($("ai-input").value));
     $("btn-ai-to-note").addEventListener("click", () => { if (state.aiLastResult) { insertIntoNote(`\n### AI 翻译/解读\n${state.aiLastResult}\n\n`); switchStudioTab("edit"); showToast("已追加进笔记 ✨"); } });
 
     $("ann-list").addEventListener("click", async (e) => {
@@ -928,39 +1004,18 @@
       renderAllPageOverlays(); showToast("批注已更新");
     });
 
-    $("btn-back").addEventListener("click", () => { window.location.href = "/"; });
+    $("btn-back").addEventListener("click", async () => {
+      if (state.saveTimer) {
+        clearTimeout(state.saveTimer);
+        state.saveTimer = null;
+        await saveNoteNow();
+      }
+      window.location.href = "/";
+    });
     $("doc-status").addEventListener("change", async () => { await apiFetch(`/api/papers/${encodeURIComponent(paperId)}`, { method: "PATCH", body: JSON.stringify({ reading_status: $("doc-status").value }) }); showToast("阅读状态已更新"); });
     $("btn-open-sys").addEventListener("click", async () => { await apiFetch(`/api/papers/${encodeURIComponent(paperId)}/open-pdf`, { method: "POST" }); });
 
     
-    // AI directly annotates the current PDF page with exact bounding boxes
-    $("btn-ai-annotate-page").addEventListener("click", async () => {
-      const btn = $("btn-ai-annotate-page");
-      btn.disabled = true;
-      btn.textContent = "✨ AI批注中...";
-      try {
-        const res = await apiFetch(
-          `/api/papers/${encodeURIComponent(paperId)}/ai-annotate-page?page_num=${state.curPage}`,
-          { method: "POST" }
-        );
-        if (res.annotations && res.annotations.length) {
-          state.annotations.push(...res.annotations);
-          renderAllPageOverlays();
-          renderAnnotations();
-          $("right-pane").classList.remove("collapsed");
-          switchStudioTab("annotations");
-          showToast(`✨ AI 已在第 ${state.curPage} 页精准标注了 ${res.created_count} 处重点`);
-        } else {
-          showToast("AI 未返回可定位的批注");
-        }
-      } catch (err) {
-        showToast(err.message);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "✨ AI批注本页";
-      }
-    });
-
     // Export real annotated PDF with burned-in highlights & comments
     $("btn-export-pdf").addEventListener("click", () => {
       window.open(`/api/papers/${encodeURIComponent(paperId)}/export-annotated-pdf`, "_blank");
@@ -1013,6 +1068,7 @@
           el.style.top = `${s.y * 100}%`;
           el.style.width = `${s.w * 100}%`;
           el.style.height = `${s.h * 100}%`;
+          el.dataset.h = String(s.h);
           el.style.fontSize = `${Math.max(8, Math.round(s.h * cardH * 0.92))}px`;
           frag.appendChild(el);
         }
@@ -1076,13 +1132,6 @@
       $("ann-popover").style.display = "none";
       runTranslate(activePopAnn.quote_text || activePopAnn.comment);
     });
-    $("btn-ap-ask").addEventListener("click", () => {
-      if (!activePopAnn) return;
-      $("ann-popover").style.display = "none";
-      runExplain(`${activePopAnn.quote_text}
-
-已有批注：${activePopAnn.comment}`);
-    });
     $("btn-ap-del").addEventListener("click", async () => {
       if (!activePopAnn) return;
       const id = activePopAnn.id;
@@ -1092,6 +1141,244 @@
       activePopAnn = null;
       renderAllPageOverlays(); renderAnnotations();
       showToast("已删除批注");
+    });
+
+
+    // --- v3.4: Bilingual Page + Glossary Cheat Sheet + Pin Figure/Table Page ---
+    let lastBiPairs = [];
+    let glossaryItems = [];
+    let pinnedPageNum = null;
+
+    async function runBilingualCurrentPage() {
+      $("right-pane").classList.remove("collapsed");
+      switchStudioTab("bilingual");
+      const pNum = state.curPage;
+      $("bi-status").textContent = `✨ 正在整页翻译第 ${pNum} 页...`;
+      $("bi-list").innerHTML = "";
+      $("btn-bi-to-note").disabled = true;
+      try {
+        const res = await apiFetch(`/api/papers/${encodeURIComponent(paperId)}/bilingual-page?page_num=${pNum}`, { method: "POST" });
+        lastBiPairs = res.pairs || [];
+        $("bi-status").textContent = `第 ${res.page_num} 页中英对照（共 ${lastBiPairs.length} 段 · ${res.engine}）`;
+        $("bi-list").innerHTML = lastBiPairs.map((item, idx) => `
+          <div class="bi-card">
+            <div class="bi-en">[${idx + 1}] ${escapeHtml(item.en)}</div>
+            <div class="bi-zh">${escapeHtml(item.zh)}</div>
+          </div>
+        `).join("");
+        $("btn-bi-to-note").disabled = !lastBiPairs.length;
+      } catch (err) {
+        $("bi-status").textContent = `翻译失败：${err.message}`;
+      }
+    }
+
+    function renderGlossaryList() {
+      const kw = ($("gloss-filter").value || "").trim().toLowerCase();
+      const filtered = kw
+        ? glossaryItems.filter((g) => (g.term + " " + g.meaning).toLowerCase().includes(kw))
+        : glossaryItems;
+      $("gloss-list").innerHTML = filtered.length
+        ? filtered.map((g) => `
+            <div class="gloss-item">
+              <div style="min-width:0;flex:1;">
+                <div class="gloss-term">${escapeHtml(g.term)}</div>
+                <div style="font-size:12px;color:var(--text);margin-top:2px;">${escapeHtml(g.meaning)}</div>
+              </div>
+              <button class="btn" data-gloss-page="${g.page}" style="padding:2px 7px;font-size:11px;flex-shrink:0;">p.${g.page}</button>
+            </div>`).join("")
+        : `<div style="text-align:center;color:var(--text-muted);padding:20px;font-size:12.5px;">暂无匹配术语</div>`;
+    }
+
+    async function runExtractGlossary() {
+      $("right-pane").classList.remove("collapsed");
+      switchStudioTab("glossary");
+      $("gloss-status").textContent = "✨ 正在提取全文符号与缩写速查表...";
+      $("btn-gloss-to-note").disabled = true;
+      try {
+        const res = await apiFetch(`/api/papers/${encodeURIComponent(paperId)}/glossary`, { method: "POST" });
+        glossaryItems = res.items || [];
+        $("gloss-status").textContent = `已提取 ${glossaryItems.length} 项符号/术语（${res.engine}）`;
+        renderGlossaryList();
+        $("btn-gloss-to-note").disabled = !glossaryItems.length;
+      } catch (err) {
+        $("gloss-status").textContent = `提取失败：${err.message}`;
+      }
+    }
+
+    function pinCurrentPage() {
+      pinnedPageNum = state.curPage;
+      $("right-pane").classList.remove("collapsed");
+      switchStudioTab("pinned");
+      $("pin-label").textContent = `📌 已钉住：第 ${pinnedPageNum} 页（左侧可自由翻页对照）`;
+      $("pin-hint").style.display = "none";
+      $("pin-img").src = `/api/pdf/page-image?paper_id=${encodeURIComponent(paperId)}&page_num=${pinnedPageNum}&zoom=1.8`;
+      $("pin-img").style.display = "block";
+      $("btn-pin-jump").disabled = false;
+      $("btn-pin-clear").disabled = false;
+      showToast(`📌 已将第 ${pinnedPageNum} 页钉在右侧对照窗`);
+    }
+
+    $("btn-bilingual-now").addEventListener("click", runBilingualCurrentPage);
+    $("btn-bi-refresh").addEventListener("click", runBilingualCurrentPage);
+    $("btn-bi-to-note").addEventListener("click", () => {
+      if (!lastBiPairs.length) return;
+      const md = `
+## 第 ${state.curPage} 页双语对照
+` + lastBiPairs.map((p) => `> ${p.en}
+
+${p.zh}`).join("
+
+") + "
+";
+      insertIntoNote(md);
+      switchStudioTab("edit");
+      showToast("✨ 双语对照已存进精读笔记");
+    });
+
+    $("btn-gen-gloss").addEventListener("click", runExtractGlossary);
+    $("gloss-filter").addEventListener("input", renderGlossaryList);
+    $("gloss-list").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-gloss-page]");
+      if (btn) scrollToPage(parseInt(btn.dataset.glossPage, 10));
+    });
+    $("btn-gloss-to-note").addEventListener("click", () => {
+      if (!glossaryItems.length) return;
+      const md = "
+## 符号与术语速查表
+| 符号/缩写 | 含义 | 首次出现 |
+| :--- | :--- | :--- |
+" +
+        glossaryItems.map((g) => `| \`${g.term}\` | ${g.meaning} | p.${g.page} |`).join("
+") + "
+";
+      insertIntoNote(md);
+      switchStudioTab("edit");
+      showToast("✨ 术语表已存进精读笔记");
+    });
+
+    $("btn-pin-cur-page").addEventListener("click", pinCurrentPage);
+    $("btn-pin-here").addEventListener("click", pinCurrentPage);
+    $("btn-pin-jump").addEventListener("click", () => { if (pinnedPageNum) scrollToPage(pinnedPageNum); });
+    $("btn-pin-clear").addEventListener("click", () => {
+      pinnedPageNum = null;
+      $("pin-label").textContent = "尚未钉住任何图表页";
+      $("pin-img").style.display = "none";
+      $("pin-hint").style.display = "block";
+      $("btn-pin-jump").disabled = true;
+      $("btn-pin-clear").disabled = true;
+    });
+
+
+    // --- v3.5: One-click WorkBuddy task handoff ---
+    async function sendToWorkBuddy(taskType, selectedText = "") {
+      try {
+        const res = await apiFetch("/api/workbuddy/handoff", {
+          method: "POST",
+          body: JSON.stringify({
+            paper_id: paperId,
+            task_type: taskType,
+            page_num: state.curPage,
+            selected_text: selectedText || "",
+          }),
+        });
+        try {
+          await navigator.clipboard.writeText(res.prompt);
+        } catch (_) {
+          const ta = document.createElement("textarea");
+          ta.value = res.prompt;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+        }
+        showToast(res.message);
+      } catch (err) {
+        showToast(`交接失败：${err.message}`);
+      }
+    }
+
+    $("btn-wb-go").addEventListener("click", () => sendToWorkBuddy($("wb-task-select").value, ""));
+    $("btn-sel-wb").addEventListener("click", () => {
+      $("sel-popover").style.display = "none";
+      sendToWorkBuddy("explain_selection", state.selText);
+    });
+    $("btn-ap-wb").addEventListener("click", () => {
+      if (!activePopAnn) return;
+      $("ann-popover").style.display = "none";
+      sendToWorkBuddy("explain_selection", `${activePopAnn.quote_text}\n已有批注：${activePopAnn.comment}`);
+    });
+
+
+    // Dismiss floating popovers on Escape or outside click
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        $("ann-popover").style.display = "none";
+        $("sel-popover").style.display = "none";
+        activePopAnn = null;
+      }
+    });
+    document.addEventListener("mousedown", (e) => {
+      const ap = $("ann-popover");
+      if (ap.style.display === "flex" && !ap.contains(e.target) && !e.target.closest(".ann-box, .ann-pin")) {
+        ap.style.display = "none";
+        activePopAnn = null;
+      }
+      const sp = $("sel-popover");
+      if (sp.style.display === "flex" && !sp.contains(e.target) && !e.target.closest(".text-layer, #text-drawer-body")) {
+        sp.style.display = "none";
+      }
+    });
+
+
+    // --- v4.0.2: Smooth drag-to-pan (Hand tool '4', Space+Drag, or Middle-button Drag) ---
+    let spacePan = false;
+    let isPanning = false;
+    let panStartX = 0, panStartY = 0, panScrollLeft = 0, panScrollTop = 0;
+
+    $("tool-pan").addEventListener("click", () => setTool("pan"));
+
+    window.addEventListener("keydown", (e) => {
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+      if (e.key === "4") { setTool("pan"); return; }
+      if (e.code === "Space" && !spacePan) {
+        e.preventDefault();
+        spacePan = true;
+        $("pdf-stage").classList.add("pan-ready");
+        document.querySelectorAll(".text-layer").forEach((tl) => tl.classList.add("disabled"));
+      }
+    });
+    window.addEventListener("keyup", (e) => {
+      if (e.code === "Space" && spacePan) {
+        spacePan = false;
+        isPanning = false;
+        $("pdf-stage").classList.remove("pan-active");
+        if (state.tool !== "pan") $("pdf-stage").classList.remove("pan-ready");
+        if (state.tool === "view") document.querySelectorAll(".text-layer").forEach((tl) => tl.classList.remove("disabled"));
+      }
+    });
+
+    $("pdf-stage").addEventListener("mousedown", (e) => {
+      const wantPan = (state.tool === "pan" && e.button === 0) || (spacePan && e.button === 0) || e.button === 1;
+      if (!wantPan) return;
+      e.preventDefault();
+      isPanning = true;
+      panStartX = e.clientX;
+      panStartY = e.clientY;
+      panScrollLeft = $("pdf-stage").scrollLeft;
+      panScrollTop = $("pdf-stage").scrollTop;
+      $("pdf-stage").classList.add("pan-active");
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!isPanning) return;
+      $("pdf-stage").scrollLeft = panScrollLeft - (e.clientX - panStartX);
+      $("pdf-stage").scrollTop = panScrollTop - (e.clientY - panStartY);
+    });
+    window.addEventListener("mouseup", () => {
+      if (!isPanning) return;
+      isPanning = false;
+      $("pdf-stage").classList.remove("pan-active");
     });
 
     init();

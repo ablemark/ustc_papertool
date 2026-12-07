@@ -357,3 +357,42 @@ def get_pdf_page_spans(pdf_path: Path, page_num: int) -> list[dict[str, object]]
     """Return normalized line-level text spans for overlaying a selectable text layer on a PDF page."""
     resolved = pdf_path.resolve()
     return list(_extract_page_spans_cached(str(resolved), resolved.stat().st_mtime_ns, page_num))
+
+
+def extract_page_paragraphs(pdf_path: Path, page_num: int, max_paragraphs: int = 14) -> list[str]:
+    """Split a PDF page's extracted text into clean readable paragraphs for bilingual translation."""
+    raw = get_pdf_page_text(pdf_path, page_num)
+    if not raw:
+        return []
+    blocks = re.split(r"\n\s*\n+", raw)
+    paragraphs: list[str] = []
+    for blk in blocks:
+        # Merge single line breaks inside a paragraph cleanly
+        merged = re.sub(r"(?<!-)\n", " ", blk).replace("-\n", "")
+        merged = re.sub(r"\s+", " ", merged).strip()
+        if len(merged) >= 18:
+            paragraphs.append(merged)
+    if not paragraphs and raw.strip():
+        paragraphs = [re.sub(r"\s+", " ", raw).strip()]
+    return paragraphs[:max_paragraphs]
+
+
+def extract_glossary_offline(pdf_path: Path, max_pages: int = 12) -> list[dict[str, object]]:
+    """
+    Fast offline heuristic extraction of acronyms like 'Mixture of Experts (MoE)' or 'MoE (Mixture of Experts)'
+    along with the first page number where each term is defined.
+    """
+    reader = PdfReader(str(pdf_path))
+    found: dict[str, dict[str, object]] = {}
+    pat_full_abbr = re.compile(r"([A-Z][A-Za-z0-9\-]+(?:\s+[A-Za-z0-9\-]+){1,5})\s*\(([A-Z][A-Za-z0-9\-]{1,10})\)")
+    pat_abbr_full = re.compile(r"\b([A-Z][A-Z0-9\-]{1,10})\s*\(([A-Za-z][A-Za-z0-9\-\s]{4,55})\)")
+
+    for page_idx, page in enumerate(reader.pages[:max_pages], start=1):
+        text = re.sub(r"\s+", " ", (page.extract_text() or ""))
+        for full, abbr in pat_full_abbr.findall(text):
+            if abbr not in found and len(abbr) >= 2:
+                found[abbr] = {"term": abbr, "meaning": full.strip(), "page": page_idx}
+        for abbr, full in pat_abbr_full.findall(text):
+            if abbr not in found and not abbr.isdigit():
+                found[abbr] = {"term": abbr, "meaning": full.strip(), "page": page_idx}
+    return list(found.values())[:40]

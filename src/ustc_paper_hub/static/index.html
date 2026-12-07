@@ -274,7 +274,7 @@
         <path d="M18.2 25.5C19.2 26.7 20.8 26.7 21.8 25.5" stroke="#ff5c93" stroke-width="1.8" stroke-linecap="round"/>
       </svg>
       <span class="brand-title">USTC Paper Hub</span>
-      <span class="pill pink">✨ 星海樱梦 v3.3</span>
+      <span class="pill pink">✨ 星海樱梦 v4.0.2</span>
       <span class="pill muted" id="session-badge">校内会话：未检测</span>
     </div>
     <div class="toolbar">
@@ -364,6 +364,18 @@
           <label><input type="checkbox" id="allow-bridge" /> 允许校内 CARSI 桥接</label>
         </div>
         <button class="btn primary xs" id="btn-batch-download" disabled>批量下载选中</button>
+      </div>
+
+      <div id="col-wb-bar" class="batch-bar" style="display:none;background:linear-gradient(135deg,rgba(255,107,157,0.12),rgba(124,108,255,0.12));">
+        <span style="font-weight:700;">🚀 整专题交给 WorkBuddy：</span>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <select id="col-wb-task" style="font-size:12px;padding:4px 8px;">
+            <option value="compare_matrix">多论文对比矩阵表 + LaTeX</option>
+            <option value="group_meeting">组会汇报 PPT 大纲</option>
+            <option value="evolution_map">领域技术演进脉络</option>
+          </select>
+          <button class="btn primary xs" id="btn-col-wb-go">发送整个专题</button>
+        </div>
       </div>
 
       <div id="paper-list" class="paper-list">
@@ -467,15 +479,19 @@
 
   <div class="modal-backdrop" id="settings-modal">
     <div class="modal">
-      <h3>软件与 AI 接口设置</h3>
+      <h3>软件与 WorkBuddy 设置</h3>
       <div class="field"><label>个人邮箱（Unpaywall OA 查询）</label><input id="set-email" type="email" /></div>
       <div class="field"><label>PDF 下载保存目录（留空默认 ~/Documents/USTC_Paper_Hub/pdfs）</label><input id="set-pdf-dir" type="text" /></div>
       <div class="field"><label>单日下载上限</label><input id="set-daily-limit" type="number" min="1" max="200" /></div>
       <div class="field"><label>批量下载确认阈值</label><input id="set-batch-threshold" type="number" min="1" max="20" /></div>
-      <div class="field"><label>大模型 API Base URL（OpenAI 兼容，如 DeepSeek / Qwen / Ollama）</label><input id="set-llm-url" type="text" placeholder="https://api.deepseek.com/v1" /></div>
-      <div class="field"><label>大模型 API Key（选填，留空时翻译走免费接口）</label><input id="set-llm-key" type="password" placeholder="sk-..." /></div>
-      <div class="field"><label>大模型名称</label><input id="set-llm-model" type="text" placeholder="deepseek-chat" /></div>
+      <div class="field"><label>WorkBuddy.exe 路径（选填，留空自动探测，用于一键跳转执行任务）</label><input id="set-wb-path" type="text" placeholder="例如 C:\Users\你的用户名\AppData\Local\Programs\WorkBuddy\WorkBuddy.exe" /></div>
       <div class="field"><label>本地 API Bearer Token（选填）</label><input id="set-token" type="password" /></div>
+      <div style="border-top:1px solid var(--border);padding-top:10px;margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <span style="font-size:12px;font-weight:600;">数据安全：</span>
+        <button class="btn xs" id="btn-backup-export">⬇ 一键导出备份 (.zip)</button>
+        <input type="file" id="backup-restore-input" accept=".zip,application/zip" style="display:none;" />
+        <button class="btn xs" id="btn-backup-restore">⬆ 从备份恢复</button>
+      </div>
       <div class="modal-actions">
         <button class="btn" id="btn-settings-cancel">关闭</button>
         <button class="btn primary" id="btn-settings-save">保存设置</button>
@@ -490,6 +506,7 @@
       <div id="mcp-json-box" class="code-box">加载中...</div>
       <div class="modal-actions">
         <button class="btn" id="btn-mcp-close">关闭</button>
+        <button class="btn mint" id="btn-wb-install">🚀 一键写入 WorkBuddy</button>
         <button class="btn primary" id="btn-mcp-copy">一键复制配置</button>
       </div>
     </div>
@@ -587,10 +604,13 @@
       const box = $("collection-list");
       box.innerHTML = state.collections.length
         ? state.collections.map((c) => `
-            <button class="nav-item ${state.view === "collection" && state.activeCollectionId === c.id ? "active" : ""}" data-col="${c.id}">
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📁 ${escapeHtml(c.name)}</span>
-              <span class="pill muted">${c.paper_count}</span>
-            </button>`).join("")
+            <div style="display:flex;align-items:center;gap:4px;">
+              <button class="nav-item ${state.view === "collection" && state.activeCollectionId === c.id ? "active" : ""}" data-col="${c.id}" style="flex:1;min-width:0;">
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📁 ${escapeHtml(c.name)}</span>
+                <span class="pill muted">${c.paper_count}</span>
+              </button>
+              <button class="btn xs" data-del-col="${c.id}" title="删除专题（不会删除论文）" style="padding:2px 6px;border:none;background:transparent;color:var(--text-muted);">×</button>
+            </div>`).join("")
         : `<div style="font-size:12px;color:var(--text-muted);padding:4px 8px;">暂无专题，点「+ 新建」</div>`;
       $("edit-collection").innerHTML = `<option value="">未分组</option>` + state.collections.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("");
     }
@@ -643,6 +663,8 @@
                 <button class="btn xs" data-action="select" data-id="${escapeHtml(p.paper_id)}">右侧速览</button>
                 <button class="btn xs" data-action="open-source" data-id="${escapeHtml(p.paper_id)}" ${(p.doi || p.oa_pdf_url || p.arxiv_id) ? "" : "disabled"}>原文页</button>
                 <button class="btn xs" data-action="attach-latest" data-id="${escapeHtml(p.paper_id)}" title="把系统 Downloads 目录中刚下载的最新 PDF 绑定到这篇论文">绑定刚下载</button>
+                <button class="btn xs" data-action="refs" data-id="${escapeHtml(p.paper_id)}" ${p.doi ? "" : "disabled"} title="查看参考文献（滚雪球）">参考文献</button>
+                <button class="btn xs" data-action="cited" data-id="${escapeHtml(p.paper_id)}" ${p.doi ? "" : "disabled"} title="查看最新被引论文">谁引了它</button>
                 <button class="btn xs" data-action="bibtex" data-id="${escapeHtml(p.paper_id)}">BibTeX</button>
               </div>
             </div>
@@ -691,7 +713,46 @@
         }
         state.selected.clear();
         renderPapers();
-        loadGlobals();
+        
+    $("btn-col-wb-go").addEventListener("click", async () => {
+      if (!state.activeCollectionId) return;
+      try {
+        const res = await apiFetch("/api/workbuddy/handoff-collection", {
+          method: "POST",
+          body: JSON.stringify({ collection_id: state.activeCollectionId, task_type: $("col-wb-task").value }),
+        });
+        try { await navigator.clipboard.writeText(res.prompt); } catch (_) {}
+        showToast(res.message);
+      } catch (err) { showToast(err.message); }
+    });
+
+    $("btn-backup-export").addEventListener("click", () => {
+      window.open("/api/backup/export", "_blank");
+      showToast("正在导出备份包（含数据库、批注、笔记与设置）...");
+    });
+    $("btn-backup-restore").addEventListener("click", () => $("backup-restore-input").click());
+    $("backup-restore-input").addEventListener("change", async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      const fd = new FormData(); fd.append("file", f);
+      try {
+        const res = await apiFetch("/api/backup/restore", { method: "POST", body: fd });
+        showToast(`🌸 已恢复 ${res.restored_files} 个文件，正在刷新文库...`);
+        $("settings-modal").style.display = "none";
+        
+    // Close modals cleanly on backdrop click or Escape key
+    document.querySelectorAll(".modal-backdrop").forEach((m) => {
+      m.addEventListener("click", (e) => { if (e.target === m) m.style.display = "none"; });
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") document.querySelectorAll(".modal-backdrop").forEach((m) => { m.style.display = "none"; });
+    });
+
+    loadGlobals();
+      } catch (err) { showToast(`恢复失败：${err.message}`); }
+      e.target.value = "";
+    });
+
+    loadGlobals();
       } catch (err) { showToast(`查询失败：${err.message}`); }
       finally { btn.disabled = false; btn.textContent = "检索 ✨"; }
     }
@@ -799,11 +860,27 @@
         state.view = btn.dataset.view;
         state.activeCollectionId = null;
         $("online-filters").style.display = state.view === "online" ? "flex" : "none";
+        $("col-wb-bar").style.display = "none";
         if (state.view !== "online") loadCurrentView();
       });
     });
 
-    $("collection-list").addEventListener("click", (e) => {
+    $("collection-list").addEventListener("click", async (e) => {
+      const delBtn = e.target.closest("button[data-del-col]");
+      if (delBtn) {
+        const cid = parseInt(delBtn.dataset.delCol, 10);
+        try {
+          await apiFetch(`/api/collections/${cid}`, { method: "DELETE" });
+          if (state.activeCollectionId === cid) {
+            state.activeCollectionId = null;
+            state.view = "all";
+            $("col-wb-bar").style.display = "none";
+          }
+          showToast("已删除专题（论文已保留在全部文库中）");
+          loadGlobals();
+        } catch (err) { showToast(err.message); }
+        return;
+      }
       const btn = e.target.closest("button[data-col]");
       if (!btn) return;
       document.querySelectorAll(".nav-item").forEach((b) => b.classList.remove("active"));
@@ -811,6 +888,7 @@
       state.view = "collection";
       state.activeCollectionId = parseInt(btn.dataset.col, 10);
       $("online-filters").style.display = "none";
+      $("col-wb-bar").style.display = "flex";
       loadCurrentView();
     });
 
@@ -848,6 +926,18 @@
           const idx = state.papers.findIndex((x) => x.paper_id === id);
           if (idx >= 0) state.papers[idx] = updated;
           renderPapers(); loadGlobals(); showToast(`🌸 已绑定并解析最新 PDF：${updated.title}`);
+        } catch (err) { showToast(err.message); }
+        return;
+      }
+      if (action === "refs" || action === "cited") {
+        const dir = action === "refs" ? "references" : "cited_by";
+        showToast(`✨ 正在拉取${dir === "references" ? "参考文献" : "最新被引"}...`);
+        try {
+          const res = await apiFetch(`/api/papers/${encodeURIComponent(id)}/citations?direction=${dir}&limit=15`);
+          state.papers = res.papers || [];
+          state.selected.clear();
+          renderPapers();
+          showToast(`滚雪球完成：找到 ${res.total} 篇${dir === "references" ? "参考文献" : "被引论文"}`);
         } catch (err) { showToast(err.message); }
         return;
       }
@@ -947,9 +1037,7 @@
       $("set-pdf-dir").value = cfg.custom_pdf_dir || cfg.pdf_dir || "";
       $("set-daily-limit").value = cfg.daily_download_limit || 50;
       $("set-batch-threshold").value = cfg.batch_confirm_threshold || 3;
-      $("set-llm-url").value = cfg.llm_base_url || "https://api.deepseek.com/v1";
-      $("set-llm-model").value = cfg.llm_model || "deepseek-chat";
-      $("set-llm-key").value = "";
+      $("set-wb-path").value = cfg.workbuddy_exe_path || "";
       $("set-token").value = localStorage.getItem("ustc_paper_token") || "";
       $("settings-modal").style.display = "flex";
     });
@@ -964,9 +1052,7 @@
           custom_pdf_dir: $("set-pdf-dir").value.trim(),
           daily_download_limit: parseInt($("set-daily-limit").value || "50", 10),
           batch_confirm_threshold: parseInt($("set-batch-threshold").value || "3", 10),
-          llm_base_url: $("set-llm-url").value.trim(),
-          llm_model: $("set-llm-model").value.trim(),
-          ...($("set-llm-key").value.trim() ? { llm_api_key: $("set-llm-key").value.trim() } : {}),
+          workbuddy_exe_path: $("set-wb-path").value.trim(),
           api_token: tokenVal,
         }),
       });
@@ -980,6 +1066,12 @@
     });
     $("btn-mcp-close").addEventListener("click", () => { $("mcp-modal").style.display = "none"; });
     $("btn-mcp-copy").addEventListener("click", async () => { await navigator.clipboard.writeText(state.mcpJsonText); showToast("已复制 MCP 配置 ✨"); });
+    $("btn-wb-install").addEventListener("click", async () => {
+      try {
+        const res = await apiFetch("/api/workbuddy/install-mcp", { method: "POST" });
+        showToast(`🚀 已同时写入 MCP 与科研技能 SKILL.md（${res.skill_path}），重启 WorkBuddy 即可直接对话使用！`);
+      } catch (err) { showToast(err.message); }
+    });
 
     loadGlobals();
   </script>

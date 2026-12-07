@@ -36,6 +36,7 @@ a = Analysis(
         'ustc_paper_hub.adapters',
         'ustc_paper_hub.mcp_server',
         'ustc_paper_hub.ai_service',
+        'ustc_paper_hub.workbuddy',
     ] + pdfium_hidden + raw_hidden + mcp_hidden,
     hookspath=[],
     hooksconfig={},
